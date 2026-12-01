@@ -228,15 +228,10 @@ export async function weeklyCheck(ctx: BotContext): Promise<CheckResult> {
   const removed: string[] = [];
   const manual: { m: Member; label: string }[] = [];
   for (const o of out) {
-    try {
-      if (!ctx.wa.removeParticipant) throw new Error('provedor não remove participantes');
-      await ctx.wa.removeParticipant(ctx.bot.chatJid, o.m.jid);
+    if (await removeMember(ctx, o.m)) {
       await ctx.sql`delete from member_activity where bot_id = ${ctx.bot.id} and member_key = ${o.m.key}`;
       removed.push(o.label);
-    } catch (err) {
-      ctx.log.warn({ err: String(err) }, 'não consegui remover membro inativo');
-      manual.push(o);
-    }
+    } else manual.push(o);
   }
   if (removed.length) await ctx.reply(`🚪 Saíram do grupo depois de ${MAX_WARNINGS} avisos sem interagir:\n${removed.map((r) => `• ${r}`).join('\n')}`);
   if (manual.length) {
@@ -248,6 +243,49 @@ export async function weeklyCheck(ctx: BotContext): Promise<CheckResult> {
     );
   }
   return { warned: warned.length, removed: removed.length, manual: manual.length };
+}
+
+/** Formas de identificar a pessoa para a AvisaAPI, na ordem de tentativa: telefone primeiro (é o que o #ban usa e funciona), depois o LID. */
+export function removeTargets(m: Member): string[] {
+  const lid = m.lid ?? (m.jid.endsWith('@lid') ? m.jid : '');
+  const list = [m.phone ? `${digits(m.phone)}@s.whatsapp.net` : '', lid, m.jid];
+  return [...new Set(list.filter(Boolean).map((j) => j.replace(/:\d+(?=@)/, '')))];
+}
+
+/** A pessoa ainda aparece na lista do grupo? undefined se não deu para conferir. */
+async function stillInGroup(ctx: BotContext, m: Member, targets: string[]): Promise<boolean | undefined> {
+  try {
+    const list = await ctx.wa.listGroupMembers(ctx.bot.chatJid);
+    if (!list.length) return undefined;
+    const ids = new Set(targets.map((t) => digits(t)));
+    return list.some((x) => [x.jid, x.lid ?? '', x.phone].some((v) => v && ids.has(digits(v))));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Tira do grupo quem completou os avisos. Tenta pelo telefone e, se não sair, pelo LID; depois confere
+ * na lista do grupo, porque a AvisaAPI às vezes responde que deu certo sem remover.
+ */
+async function removeMember(ctx: BotContext, m: Member): Promise<boolean> {
+  if (!ctx.wa.removeParticipant) return false;
+  const targets = removeTargets(m);
+  for (const t of targets) {
+    try {
+      await ctx.wa.removeParticipant(ctx.bot.chatJid, t);
+    } catch (err) {
+      ctx.log.warn({ err: String(err), alvo: t }, 'sumidos: a AvisaAPI recusou a remoção');
+      continue;
+    }
+    const still = await stillInGroup(ctx, m, targets);
+    if (still === false || still === undefined) {
+      ctx.log.info({ alvo: t, conferido: still === false }, 'sumidos: removido do grupo');
+      return true;
+    }
+    ctx.log.warn({ alvo: t }, 'sumidos: a AvisaAPI disse que removeu, mas a pessoa continua no grupo');
+  }
+  return false;
 }
 
 /** #carrodoban (admins): roda agora a verificação de segunda, avisando e removendo de verdade. */

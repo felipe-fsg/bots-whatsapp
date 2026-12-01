@@ -19,6 +19,12 @@ async function ctxOf(w: World) {
   return w.runtime.context((await w.runtime.activeBots())[0]!);
 }
 
+/** Remoção de mentira que tira a pessoa da lista do grupo (como o WhatsApp faz de verdade). */
+const kick = (w: World, removed: string[]) => async (_c: string, jid: string) => {
+  removed.push(jid);
+  w.wa.members = w.wa.members.filter((m) => m.jid !== jid && m.lid !== jid && `${m.phone}@s.whatsapp.net` !== jid);
+};
+
 const at = (day: number, hour = 12) => new Date(Date.UTC(2026, 10, day, hour + 3)); // horário de Brasília
 
 describe('aviso de sumidos (#ativarBAN)', () => {
@@ -80,7 +86,7 @@ describe('aviso de sumidos (#ativarBAN)', () => {
     const removed: string[] = [];
     const mentioned: string[][] = [];
     Object.assign(w.wa, {
-      removeParticipant: async (_c: string, jid: string) => void removed.push(jid),
+      removeParticipant: kick(w, removed),
       sendTextMentions: async (chat: string, text: string, jids: string[]) => {
         mentioned.push(jids);
         w!.wa.sent.push({ chat, text });
@@ -193,7 +199,7 @@ describe('aviso de sumidos em grupo que só manda LID', () => {
       { jid: LID_LIA, lid: LID_LIA, phone: '555555555555555', name: 'Lia' },
     ];
     const removed: string[] = [];
-    Object.assign(w.wa, { removeParticipant: async (_c: string, jid: string) => void removed.push(jid) });
+    Object.assign(w.wa, { removeParticipant: kick(w, removed) });
     w.now.value = at(9);
     await w.send({ phone: ADMIN, at: '2026-11-09T15:01:00Z', text: '#ativarBAN' });
 
@@ -214,6 +220,42 @@ describe('aviso de sumidos em grupo que só manda LID', () => {
     expect(removed).toEqual([LID_ZE]);
     expect(w.wa.last()).toContain('Saíram do grupo');
     expect(w.wa.last()).toContain('*Zé*');
+  });
+
+  it('remoção: usa o telefone mesmo quando a lista vem por LID e confere se a pessoa saiu', async () => {
+    w = await world();
+    const LID_BRUNO = '222222222222222@lid';
+    const LID_CAIO = '333333333333333@lid';
+    w.wa.members = [
+      { jid: `${ADMIN}@s.whatsapp.net`, phone: ADMIN },
+      { jid: LID_BRUNO, lid: LID_BRUNO, phone: '222222222222222' },
+      { jid: LID_CAIO, lid: LID_CAIO, phone: '333333333333333' },
+    ];
+    await w.sql`insert into wa_contacts (connection_id, lid, phone)
+      select id, ${LID_BRUNO}, ${BRUNO} from wa_connections union all
+      select id, ${LID_CAIO}, ${CAIO} from wa_connections`;
+    const tried: string[] = [];
+    w.wa.removeParticipant = async (_c: string, jid: string) => {
+      tried.push(jid);
+      if (jid.endsWith('@lid')) throw new Error('AvisaAPI POST /group/update respondeu 400');
+      // Caio: a AvisaAPI responde OK, mas ele continua no grupo
+      if (jid === `${BRUNO}@s.whatsapp.net`) w!.wa.members = w!.wa.members.filter((m) => m.jid !== LID_BRUNO);
+    };
+    w.now.value = at(9);
+    await w.send({ phone: ADMIN, at: '2026-11-09T15:01:00Z', text: '#ativarBAN' });
+    for (const day of [16, 23, 30]) {
+      w.now.value = at(day);
+      await weeklyCheck(await ctxOf(w));
+    }
+    w.now.value = new Date('2026-12-07T15:00:00Z');
+    w.wa.clear();
+    const r = await weeklyCheck(await ctxOf(w));
+    expect(r).toMatchObject({ removed: 1, manual: 1 });
+    expect(tried).toEqual([`${BRUNO}@s.whatsapp.net`, `${CAIO}@s.whatsapp.net`, LID_CAIO]);
+    expect(w.wa.sent.map((x) => x.text).join('\n')).toContain('Saíram do grupo');
+    expect(w.wa.last()).toContain('Admins:');
+    expect(w.wa.last()).toContain('+55 11 93333-3333');
+    expect(w.wa.last()).not.toContain('92222');
   });
 
   it('não avisa ninguém se a lista do grupo vier vazia', async () => {
