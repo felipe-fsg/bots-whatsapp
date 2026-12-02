@@ -195,6 +195,7 @@ export function helpText(): string {
     '• #engajamento - ranking de quem mais manda mensagens no grupo',
     '• #quem + pergunta - sorteia alguém do grupo. Ex.: #quem vai mandar um ifood pra mim?',
     '• #tarot + pergunta (opcional) - o mascote tira 3 cartas e lê a sua sorte (1 por dia). Ex.: #tarot vou passar no concurso?',
+    '• #piadas + tema (opcional) - o mascote conta uma piada (não repete as últimas 30). Ex.: #piadas de futebol',
     '• #datealeatorio - sorteia um casal do grupo para um date (de brincadeira)',
     '• #shippar - o mascote lê a conversa dos últimos dias e aponta os 3 casais com mais química (não repete casal por 50 rodadas)',
     '• #orientação + a sua - opcional, para o #datealeatorio e o #shippar acertarem quem combina. Ex.: #orientação mulher bi (#orientação remover apaga)',
