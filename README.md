@@ -49,6 +49,8 @@ Ficam em `src/features/` e rodam antes do módulo do bot, em qualquer grupo, com
     o provedor não remover, o bot pede aos admins. Nunca avisa admins do grupo, admins do bot nem o próprio bot.
   - `src/features/curiar`: `#curiar` / `#nãocuriar` (admins). Às 10h, 15h e 21h o mascote pede fotos.
   - `src/features/admins`: `#promover @pessoa`, `#demover @pessoa` (admins) e `#admins`.
+  - `src/features/piadas`: `#piadas` ou `#piadas de futebol` (todos). O mascote conta uma piada para todas as
+    idades; as últimas 30 de cada grupo ficam em `jokes_told` para a IA não repetir. Sem IA, usa a lista pronta.
 - **Mascote** (`src/features/mascote`): cada grupo tem um personagem. `#mascote` mostra o atual; admins
   trocam com `#mascote Nome do personagem` (a IA cria a personalidade, guardada em `bot_mascots`) e
   `#mascote padrão` volta ao do módulo (`defaultMascot`). Quem começa a mensagem pelo nome do mascote
