@@ -5,6 +5,7 @@ import { timingSafeEqual } from 'node:crypto';
 import type { Runtime } from './core/runtime.js';
 import { parseWhatsmeowEvent } from './core/whatsapp/whatsmeow.js';
 import { registerAguaApi } from './modules/agua/api.js';
+import { registerSombraWebhook, registrarSombra } from './core/whatsapp/sombra.js';
 
 interface Payload {
   jsonData: string;
@@ -37,6 +38,9 @@ export function buildServer(runtime: Runtime, opts: { secret: string; logger?: P
 
   // Bot de qualidade da água: o sistema de laudos manda resultados e consulta as decisões.
   registerAguaApi(app, runtime, opts.aguaKey);
+
+  // Piloto modo sombra: o gateway próprio (WuzAPI) manda para cá, só para comparar com a AvisaAPI.
+  registerSombraWebhook(app, runtime.sql, opts.secret, sameSecret);
 
   // A AvisaAPI manda um POST por evento: campo jsonData (texto JSON do whatsmeow) e, quando há mídia, o arquivo "file".
   app.post<{ Params: { connectionId: string }; Querystring: { key?: string } }>(
@@ -82,6 +86,9 @@ export function buildServer(runtime: Runtime, opts: { secret: string; logger?: P
         }
         return { ok: true, result: 'ignored' };
       }
+
+      // Piloto modo sombra: anota que esta mensagem chegou pela AvisaAPI (falha aqui não atrapalha o bot).
+      await registrarSombra(runtime.sql, 'avisa', msg, Boolean(msg.image?.data?.length)).catch(() => {});
 
       if (msg.type === 'other') {
         // Mensagem de tipo desconhecido: registra a estrutura para descobrirmos avisos do grupo (entradas etc.).

@@ -40,6 +40,34 @@ services:
     depends_on:
       - app
 
+  # Piloto "modo sombra": gateway próprio (WuzAPI, código aberto, motor whatsmeow) ligado ao número do bot
+  # como mais um aparelho. Só repassa ao núcleo para comparar com a AvisaAPI; não responde nada.
+  # Só sobe com: bash scripts/sombra.sh ligar <telefone>
+  wuzapi:
+    image: asternic/wuzapi:latest
+    profiles: ["sombra"]
+    restart: unless-stopped
+    environment:
+      WUZAPI_ADMIN_TOKEN: ${WUZAPI_ADMIN_TOKEN:-}
+      DB_USER: bots
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      DB_NAME: wuzapi
+      DB_HOST: db
+      DB_PORT: "5432"
+      TZ: America/Sao_Paulo
+      WEBHOOK_FORMAT: json
+      SESSION_DEVICE_NAME: BotMania-sombra
+    ports:
+      - "127.0.0.1:8080:8080" # só local; o script fala com ele daqui do servidor
+    volumes:
+      - wuzapi:/app/dbdata
+      - wuzapi_files:/app/files
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   pgdata:
   caddy:
+  wuzapi:
+  wuzapi_files:
