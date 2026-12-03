@@ -18,6 +18,9 @@ describe('leitura de datas e nomes', () => {
     expect(parseWhen('15/11 19h', '2026-11-09')).toEqual({ date: '2026-11-15', time: '19:00' });
     expect(parseWhen('05/01 às 8:30', '2026-11-09')).toEqual({ date: '2027-01-05', time: '08:30' });
     expect(parseExplicit('Trilha da Pedra Grande | 15/11 7h | Atibaia', '2026-11-09')).toMatchObject({ title: 'Trilha da Pedra Grande', place: 'Atibaia' });
+    // barra separa, menos a barra da data
+    expect(parseExplicit('Paraty / 30/01/2027 8h / Paraty / 20 vagas', '2026-11-09')).toEqual({ title: 'Paraty', date: '2027-01-30', time: '08:00', place: 'Paraty', organizer: null, capacity: 20 });
+    expect(parseExplicit('Paraty/30/01 / Centro', '2026-11-09')).toMatchObject({ title: 'Paraty', date: '2027-01-30', place: 'Centro' });
     const evs = [{ title: 'Trilha da Pedra Grande' }, { title: 'Churrasco' }];
     expect(matchEvent(evs, '"trilha"')).toEqual(evs[0]);
     expect(matchEvent(evs, 'trilha')).toEqual(evs[0]);
@@ -38,7 +41,7 @@ describe('agenda do grupo', () => {
     w.ai.textAnswer = '{"title": "Trilha da Pedra Grande", "date": "2026-11-14", "time": "07:00", "place": "Pedra Grande, Atibaia", "organizer": null}';
     await w.send({ phone: ADMIN, at: '2026-11-09T12:02:00Z', text: '#agendar', quoted: { id: 'SUG', participant: `${BRUNO}@s.whatsapp.net`, text: 'Bora fazer uma trilha sábado de manhã na Pedra Grande?' } });
     expect(w.ai.prompts.at(-1)).toContain('Hoje é segunda-feira, 2026-11-09');
-    expect(w.wa.last()).toBe('📅 Evento agendado: *Trilha da Pedra Grande*\n🗓️ sáb, 14/11 às 07:00\n📍 Pedra Grande, Atibaia\n🙋 Organização: Bruno\n🎟️ Vagas: indefinido (para pôr limite: #vagas nome do evento | 20)\n\nQuem vai, mande: #comparecer Trilha da Pedra Grande');
+    expect(w.wa.last()).toBe('📅 Evento agendado: *Trilha da Pedra Grande*\n🗓️ sáb, 14/11 às 07:00\n📍 Pedra Grande, Atibaia\n🙋 Organização: Bruno\n🎟️ Vagas: indefinido (para pôr limite: #vagas nome do evento / 20)\n\nQuem vai, mande: #comparecer Trilha da Pedra Grande');
 
     // agendar de novo a mesma sugestão não duplica
     await w.send({ phone: ADMIN, at: '2026-11-09T12:03:00Z', text: '#agendar', quoted: { id: 'SUG', participant: `${BRUNO}@s.whatsapp.net`, text: 'x' } });
@@ -79,13 +82,13 @@ describe('detalhes e remoção de confirmados', () => {
   it('#detalhar mostra e grava detalhes; admin tira quem confirmou e não vai', async () => {
     w = await world({ challenge: { status: 'encerrado' } });
     await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:00:00Z', text: '#agendar Churrasco | 20/11 19h | Casa do Erick' });
-    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:01:00Z', text: '#agendar Trilha | 21/11 7h' });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:01:00Z', text: '#agendar Trilha/21/11 7h' });
 
     await w.send({ phone: ANA, at: '2026-11-09T12:02:00Z', text: '#detalhar churrasco' });
     expect(w.wa.last()).toContain('ainda não tem detalhes');
 
     // só admin/organizador grava
-    await w.send({ phone: ANA, at: '2026-11-09T12:03:00Z', text: '#detalhar churrasco | leve carne' });
+    await w.send({ phone: ANA, at: '2026-11-09T12:03:00Z', text: '#detalhar churrasco / leve carne' });
     expect(w.wa.last()).toContain('Só os admins ou quem organiza');
     await w.send({ phone: ADMIN, at: '2026-11-09T12:04:00Z', text: '#Detalhar Churrasco\nCada um leva sua bebida.\nPix da carne: R$ 30' });
     expect(w.wa.last()).toBe('📝 Detalhes de *Churrasco* salvos. Para ver: #detalhar Churrasco');
@@ -137,7 +140,7 @@ describe('detalhes e remoção de confirmados', () => {
 describe('vagas e lista de espera', () => {
   it('limite ao agendar, lista de espera, promoção ao desistir e #vagas para editar', async () => {
     w = await world({ challenge: { status: 'encerrado' } });
-    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:00:00Z', text: '#agendar Paraty | 30/11 | Paraty | 2 vagas' });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:00:00Z', text: '#agendar Paraty / 30/11 / Paraty / 2 vagas' });
     expect(w.wa.last()).toContain('🎟️ Vagas: 2');
     await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:01:00Z', text: '#comparecer paraty' });
     expect(w.wa.last()).toContain('Já são 1 confirmados. Restam 1 de 2 vagas.');

@@ -13,6 +13,13 @@ export type AgendaCommand =
   /** Admin/organizador muda o limite de vagas ("20" ou "indefinido"); sem valor, mostra. */
   | { type: 'vagas'; name: string; value: string };
 
+/**
+ * Separador dos comandos da agenda: barra "/" (o padrão) ou "|" (antigo). A barra de data (30/01, entre
+ * dois números) não conta. Em #removerconfirmado e #vagas também vale " - " com espaços.
+ */
+const SEP = /\s*\|\s*|(?<!\d)\s*\/\s*|\s*\/\s*(?!\d)/;
+const SEP_OR_DASH = new RegExp(`${SEP.source}|\\s[-–—]\\s`);
+
 /** Comandos da agenda. Aceita com ou sem acento e com o nome do evento entre aspas. */
 export function parseAgendaCommand(text: string): AgendaCommand | null {
   const t = text.trim();
@@ -24,18 +31,22 @@ export function parseAgendaCommand(text: string): AgendaCommand | null {
   if (/^#(detalhar|detalhes)\b/i.test(t)) {
     // Primeira linha (ou antes do | ou de " / ") = nome do evento; o resto = texto dos detalhes.
     const body = t.replace(/^#\S+[ \t]*/, '');
-    const m = body.match(/^(.*?)(?:\||\n|[ \t]\/[ \t])([\s\S]*)$/);
-    const details = m ? m[2]!.trim() : '';
-    return { type: 'detalhar', name: stripQuotes((m ? m[1]! : body).trim()), details: details || null };
+    const nl = body.indexOf('\n');
+    const first = nl >= 0 ? body.slice(0, nl) : body;
+    const sep = SEP.exec(first);
+    const cut = sep ? sep.index : nl;
+    const after = sep ? sep.index + sep[0].length : nl + 1;
+    const details = cut >= 0 ? body.slice(after).trim() : '';
+    return { type: 'detalhar', name: stripQuotes((cut >= 0 ? body.slice(0, cut) : body).trim()), details: details || null };
   }
   if (/^#(removerconfirmado|tirarconfirmado|removerdoevento|tirardoevento)\b/i.test(t)) {
     // "pessoa | evento"; também aceita "pessoa / evento" e "pessoa - evento" (com espaços em volta).
-    const [person = '', ...ev] = t.replace(/^#\S+/, '').split(/\||\s\/\s|\s[-–—]\s/);
+    const [person = '', ...ev] = t.replace(/^#\S+/, '').split(SEP_OR_DASH);
     return { type: 'remover', person: stripQuotes(person.trim()), name: stripQuotes(ev.join(' ').trim()) };
   }
   if (/^#(vagas|vaga|limitevagas|limitedevagas|editarvagas)\b/i.test(t)) {
     const body = t.replace(/^#\S+/, '').trim();
-    const [a = '', ...b] = body.split(/\||\s\/\s|\s[-–—]\s/);
+    const [a = '', ...b] = body.split(SEP_OR_DASH);
     if (b.length) return { type: 'vagas', name: stripQuotes(a.trim()), value: b.join(' ').replace(/\s*vagas?$/i, '').trim() };
     const m = body.match(/^(.*?)\s*\b(\d+|indefinid[oa]|sem limite|ilimitad[oa])(?:\s*vagas?)?$/i);
     return m ? { type: 'vagas', name: stripQuotes(m[1]!.trim()), value: m[2]! } : { type: 'vagas', name: stripQuotes(body), value: '' };
@@ -80,11 +91,11 @@ export interface EventDraft {
 }
 
 /**
- * Formato direto, sem IA: "Nome | 15/11 19h | Local | Organizador" (separado por | ou ;).
+ * Formato direto, sem IA: "Nome / 15/11 19h / Local / Organizador" (separado por /, | ou ;; a barra da data não separa).
  * Devolve null se não tiver ao menos nome e data.
  */
 export function parseExplicit(text: string, today: string): EventDraft | null {
-  let parts = text.split(/\s*[|;]\s*/).filter(Boolean);
+  let parts = text.split(new RegExp(`${SEP.source}|\\s*;\\s*`)).filter(Boolean);
   // Qualquer parte "20 vagas" / "vagas 20" é o limite de vagas.
   const capPart = parts.find((p) => capacityOf(p) !== null && /^\s*(\d+\s*vagas?|vagas?:?\s*\d+)\s*$/i.test(p));
   const capacity = capPart ? capacityOf(capPart) : null;
