@@ -210,6 +210,7 @@ export function helpText(): string {
     '• #agendar - responda à sugestão de evento (ou: #agendar Nome | 15/11 19h | Local)',
     '• #cancelarevento nome do evento',
     '• #detalhar nome do evento | texto - põe os detalhes do evento (ou o texto nas linhas de baixo; também vale para quem organiza)',
+    '• #vagas nome do evento | 20 - muda o limite de vagas ("indefinido" tira o limite). Ao agendar, dá para pôr junto: #agendar Nome | 15/11 19h | Local | 20 vagas. Lotou, quem confirma vai para a lista de espera e entra sozinho se alguém desistir',
     '• #removerconfirmado pessoa | evento - tira da lista quem confirmou mas não vai (ou responda à mensagem da pessoa, ou marque com @)',
     '• #ativarlembretes / #desativarlembretes - liga ou desliga os lembretes da agenda (segunda às 9h; na semana do evento, todo dia às 9h, marcando todo mundo)',
     '• #mascote Nome do personagem - troca o mascote (#mascote padrão volta ao Mestre Splinter)',

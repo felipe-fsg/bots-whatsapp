@@ -20,6 +20,7 @@ export interface ReminderEvent {
   start_time: string | null;
   place: string | null;
   attendees: string[];
+  capacity?: number | null;
 }
 
 export function daysUntil(startsOn: string, today: string): number {
@@ -47,7 +48,8 @@ export function reminderText(
   const item = (e: ReminderEvent, head: string) => {
     L.push('', head);
     if (e.place) L.push(`   📍 ${e.place}`);
-    L.push(`   ✅ Confirmados: ${e.attendees.length}`);
+    const left = e.capacity ? e.capacity - e.attendees.length : null;
+    L.push(`   ✅ Confirmados: ${e.attendees.length}${left === null ? '' : left > 0 ? ` · 🎟️ restam ${left} vagas` : ' · 🎟️ vagas esgotadas'}`);
   };
   for (const e of soon) {
     const d = daysUntil(e.starts_on, today);

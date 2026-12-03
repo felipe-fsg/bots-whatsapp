@@ -38,7 +38,7 @@ describe('agenda do grupo', () => {
     w.ai.textAnswer = '{"title": "Trilha da Pedra Grande", "date": "2026-11-14", "time": "07:00", "place": "Pedra Grande, Atibaia", "organizer": null}';
     await w.send({ phone: ADMIN, at: '2026-11-09T12:02:00Z', text: '#agendar', quoted: { id: 'SUG', participant: `${BRUNO}@s.whatsapp.net`, text: 'Bora fazer uma trilha sábado de manhã na Pedra Grande?' } });
     expect(w.ai.prompts.at(-1)).toContain('Hoje é segunda-feira, 2026-11-09');
-    expect(w.wa.last()).toBe('📅 Evento agendado: *Trilha da Pedra Grande*\n🗓️ sáb, 14/11 às 07:00\n📍 Pedra Grande, Atibaia\n🙋 Organização: Bruno\n\nQuem vai, mande: #comparecer Trilha da Pedra Grande');
+    expect(w.wa.last()).toBe('📅 Evento agendado: *Trilha da Pedra Grande*\n🗓️ sáb, 14/11 às 07:00\n📍 Pedra Grande, Atibaia\n🙋 Organização: Bruno\n🎟️ Vagas: indefinido (para pôr limite: #vagas nome do evento | 20)\n\nQuem vai, mande: #comparecer Trilha da Pedra Grande');
 
     // agendar de novo a mesma sugestão não duplica
     await w.send({ phone: ADMIN, at: '2026-11-09T12:03:00Z', text: '#agendar', quoted: { id: 'SUG', participant: `${BRUNO}@s.whatsapp.net`, text: 'x' } });
@@ -58,7 +58,7 @@ describe('agenda do grupo', () => {
 
     await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T13:05:00Z', text: '#agenda' });
     expect(w.wa.last()).toBe(
-      '📅 *Agenda do grupo*\n\n1. *Trilha da Pedra Grande* - sáb, 14/11 às 07:00\n   📍 Pedra Grande, Atibaia · 🙋 Bruno\n   ✅ Confirmados (2):\n      • Carla\n      • Ana\n\n2. *Churrasco* - sex, 20/11 às 19:00\n   📍 Casa do Erick · 🙋 Felipe\n   ✅ Confirmados (1):\n      • Ana\n\nPara ir: #comparecer nome do evento',
+      '📅 *Agenda do grupo*\n\n1. *Trilha da Pedra Grande* - sáb, 14/11 às 07:00\n   📍 Pedra Grande, Atibaia · 🙋 Bruno\n   🎟️ Vagas: indefinido\n   ✅ Confirmados (2):\n      • Carla\n      • Ana\n\n2. *Churrasco* - sex, 20/11 às 19:00\n   📍 Casa do Erick · 🙋 Felipe\n   🎟️ Vagas: indefinido\n   ✅ Confirmados (1):\n      • Ana\n\nPara ir: #comparecer nome do evento',
     );
 
     await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T13:06:00Z', text: '#desistir churrasco' });
@@ -95,7 +95,7 @@ describe('detalhes e remoção de confirmados', () => {
     await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T13:02:00Z', text: '#comparecer trilha' });
     await w.send({ phone: NAO_INSCRITO, name: 'Carla', at: '2026-11-09T13:03:00Z', text: '#detalhar churrasco' });
     expect(w.wa.last()).toBe(
-      '📅 *Churrasco*\n🗓️ sex, 20/11 às 19:00\n📍 Casa do Erick\n🙋 Organização: Felipe\n\n📝 *Detalhes*\nCada um leva sua bebida.\nPix da carne: R$ 30\n\n✅ Confirmados (2):\n   • Ana\n   • Bruno\n\nPara ir: #comparecer Churrasco',
+      '📅 *Churrasco*\n🗓️ sex, 20/11 às 19:00\n📍 Casa do Erick\n🙋 Organização: Felipe\n\n📝 *Detalhes*\nCada um leva sua bebida.\nPix da carne: R$ 30\n\n🎟️ Vagas: indefinido\n✅ Confirmados (2):\n   • Ana\n   • Bruno\n\nPara ir: #comparecer Churrasco',
     );
     await w.send({ phone: NAO_INSCRITO, at: '2026-11-09T13:04:00Z', text: '#agenda' });
     expect(w.wa.last()).toContain('      • Bruno\n   ℹ️ Detalhes: #detalhar Churrasco\n\n2. *Trilha*');
@@ -131,6 +131,44 @@ describe('detalhes e remoção de confirmados', () => {
     expect(w.wa.last()).toContain('Detalhes de *Trilha* salvos');
     await w.send({ phone: ADMIN, at: '2026-11-09T14:06:00Z', text: '#detalhar churrasco | apagar' });
     expect(w.wa.last()).toContain('apagados');
+  });
+});
+
+describe('vagas e lista de espera', () => {
+  it('limite ao agendar, lista de espera, promoção ao desistir e #vagas para editar', async () => {
+    w = await world({ challenge: { status: 'encerrado' } });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:00:00Z', text: '#agendar Paraty | 30/11 | Paraty | 2 vagas' });
+    expect(w.wa.last()).toContain('🎟️ Vagas: 2');
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:01:00Z', text: '#comparecer paraty' });
+    expect(w.wa.last()).toContain('Já são 1 confirmados. Restam 1 de 2 vagas.');
+    await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T12:02:00Z', text: '#comparecer paraty' });
+    await w.send({ phone: NAO_INSCRITO, name: 'Carla', at: '2026-11-09T12:03:00Z', text: '#comparecer paraty' });
+    expect(w.wa.last()).toContain('Carla entrou na *lista de espera*, posição 1');
+    await w.send({ phone: NAO_INSCRITO, name: 'Carla', at: '2026-11-09T12:03:30Z', text: '#comparecer paraty' });
+    expect(w.wa.last()).toContain('já está na lista de espera de *Paraty* (posição 1)');
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:04:00Z', text: '#comparecer paraty' });
+    await w.send({ phone: ANA, at: '2026-11-09T12:05:00Z', text: '#agenda' });
+    expect(w.wa.last()).toContain('   🎟️ Vagas: *esgotadas* (2)\n   ✅ Confirmados (2):\n      • Ana\n      • Bruno\n   ⏳ Lista de espera (2):\n      1. Carla\n      2. Felipe');
+
+    // Ana desiste: Carla (1ª da espera) entra
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:06:00Z', text: '#desistir paraty' });
+    expect(w.wa.last()).toBe('👋 Ana saiu da lista de *Paraty*.\n🎉 Carla saiu da lista de espera e está confirmado(a) em *Paraty*!');
+
+    // admin remove Bruno: Felipe entra
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:07:00Z', text: '#removerconfirmado Bruno / Paraty' });
+    expect(w.wa.last()).toContain('Agora são 2 confirmados.\n🎉 Felipe saiu da lista de espera');
+
+    // #vagas: só admin/organizador; aumentar promove; indefinido tira o limite
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:08:00Z', text: '#comparecer paraty' });
+    expect(w.wa.last()).toContain('lista de espera');
+    await w.send({ phone: BRUNO, at: '2026-11-09T12:09:00Z', text: '#vagas paraty 10' });
+    expect(w.wa.last()).toContain('Só os admins');
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:10:00Z', text: '#vagas Paraty / 3' });
+    expect(w.wa.last()).toBe('🎟️ *Paraty* agora tem 3 vagas.\n🎉 Ana saiu da lista de espera e está confirmado(a) em *Paraty*!');
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:11:00Z', text: '#vagas paraty | indefinido' });
+    expect(w.wa.last()).toContain('vagas *indefinidas*');
+    await w.send({ phone: BRUNO, at: '2026-11-09T12:12:00Z', text: '#vagas paraty' });
+    expect(w.wa.last()).toBe('*Paraty*\n🎟️ Vagas: indefinido · ✅ 3 confirmados');
   });
 });
 
