@@ -107,6 +107,16 @@ describe('detalhes e remoção de confirmados', () => {
     expect(w.wa.last()).toContain('Bruno está em mais de um evento: Churrasco, Trilha');
     await w.send({ phone: ADMIN, at: '2026-11-09T14:02:00Z', text: '#removerconfirmado Bru | churrasco' });
     expect(w.wa.last()).toBe('👋 Bruno saiu da lista de *Churrasco*. Agora são 1 confirmados.');
+    // barra, traço ou sem separador também valem
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T14:02:10Z', text: '#comparecer churrasco' });
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:02:20Z', text: '#removerconfirmado Felipe / Churrasco' });
+    expect(w.wa.last()).toContain('saiu da lista de *Churrasco*');
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T14:02:30Z', text: '#comparecer churrasco' });
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:02:40Z', text: '#removerconfirmado Felipe - churrasco' });
+    expect(w.wa.last()).toContain('saiu da lista de *Churrasco*');
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T14:02:50Z', text: '#comparecer churrasco' });
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:02:55Z', text: '#removerconfirmado Felipe churrasco' });
+    expect(w.wa.last()).toContain('saiu da lista de *Churrasco*');
     await w.send({ phone: ADMIN, at: '2026-11-09T14:03:00Z', text: '#removerconfirmado Zé | churrasco' });
     expect(w.wa.last()).toContain('Não achei Zé na lista de confirmados de *Churrasco*');
 
@@ -117,6 +127,8 @@ describe('detalhes e remoção de confirmados', () => {
     await w.send({ phone: ADMIN, at: '2026-11-09T14:05:00Z', text: `#removerconfirmado @${BRUNO}`, mentions: [`${BRUNO}@s.whatsapp.net`] });
     expect(w.wa.last()).toBe('👋 Bruno saiu da lista de *Trilha*. Agora são 0 confirmados.');
 
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:05:30Z', text: '#detalhar trilha / Saída 6h da praça' });
+    expect(w.wa.last()).toContain('Detalhes de *Trilha* salvos');
     await w.send({ phone: ADMIN, at: '2026-11-09T14:06:00Z', text: '#detalhar churrasco | apagar' });
     expect(w.wa.last()).toContain('apagados');
   });

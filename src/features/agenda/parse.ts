@@ -20,15 +20,16 @@ export function parseAgendaCommand(text: string): AgendaCommand | null {
   if (/^#(desistir|naovou|n[aã]ovou)\b/i.test(t)) return { type: 'desistir', name: rest(/^#\S+/) };
   if (/^#cancelarevento\b/i.test(t)) return { type: 'cancelar', name: rest(/^#cancelarevento/i) };
   if (/^#(detalhar|detalhes)\b/i.test(t)) {
-    // Primeira linha (ou antes do |) = nome do evento; o resto = texto dos detalhes.
+    // Primeira linha (ou antes do | ou de " / ") = nome do evento; o resto = texto dos detalhes.
     const body = t.replace(/^#\S+[ \t]*/, '');
-    const m = body.match(/^([^|\n]*)(?:\||\n)([\s\S]*)$/);
+    const m = body.match(/^(.*?)(?:\||\n|[ \t]\/[ \t])([\s\S]*)$/);
     const details = m ? m[2]!.trim() : '';
     return { type: 'detalhar', name: stripQuotes((m ? m[1]! : body).trim()), details: details || null };
   }
   if (/^#(removerconfirmado|tirarconfirmado|removerdoevento|tirardoevento)\b/i.test(t)) {
-    const [person = '', ...ev] = t.replace(/^#\S+/, '').split('|');
-    return { type: 'remover', person: stripQuotes(person.trim()), name: stripQuotes(ev.join('|').trim()) };
+    // "pessoa | evento"; também aceita "pessoa / evento" e "pessoa - evento" (com espaços em volta).
+    const [person = '', ...ev] = t.replace(/^#\S+/, '').split(/\||\s\/\s|\s[-–—]\s/);
+    return { type: 'remover', person: stripQuotes(person.trim()), name: stripQuotes(ev.join(' ').trim()) };
   }
   if (/^#(agenda|eventos)\b/i.test(t)) return { type: 'agenda' };
   return null;

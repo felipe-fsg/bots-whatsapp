@@ -209,6 +209,18 @@ async function removeAttendee(ctx: BotContext, msg: InboundMessage, person: stri
     return;
   }
 
+  // Sem separador ("#removerconfirmado Wendel Paraty"): se o texto termina com o nome de um evento, separa.
+  if (!name && person) {
+    const np = normalize(person);
+    const tail = events
+      .filter((e) => normalize(e.title) && np.endsWith(` ${normalize(e.title)}`))
+      .sort((a, b) => b.title.length - a.title.length)[0];
+    if (tail) {
+      name = tail.title;
+      person = person.split(/\s+/).slice(0, -normalize(tail.title).split(' ').length).join(' ');
+    }
+  }
+
   let pool = events;
   if (name) {
     const found = matchEvent(events, name);
