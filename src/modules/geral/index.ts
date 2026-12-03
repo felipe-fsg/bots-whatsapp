@@ -36,6 +36,7 @@ export function helpText(mascot: string): string {
     '• #vagas nome do evento / 20 - muda o limite de vagas ("indefinido" tira o limite). Ao agendar, dá para pôr junto: #agendar Nome / 15/11 19h / Local / 20 vagas. Lotou, quem confirma vai para a lista de espera e entra sozinho se alguém desistir',
     '• #removerconfirmado pessoa / evento - tira da lista quem confirmou mas não vai (ou responda à mensagem da pessoa, ou marque com @)',
     '• #ativarlembretes / #desativarlembretes - liga ou desliga os lembretes da agenda (segunda às 9h; na semana do evento, todo dia às 9h, marcando todo mundo)',
+    '• #comunidade - mostra se o grupo é de uma Comunidade do WhatsApp; #ativarcomunidade / #desativarcomunidade postam os lembretes da agenda, com os detalhes, também no grupo de avisos (o bot precisa ser admin da comunidade)',
     '• #mascote Nome do personagem - troca o mascote (#mascote padrão volta ao original)',
     '• #boasvindas - mostra ou troca a mensagem para quem entra no grupo',
     '• #promover @pessoa / #demover @pessoa - dá ou tira a função de admin do bot (#admins lista)',

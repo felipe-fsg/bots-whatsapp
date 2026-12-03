@@ -109,3 +109,19 @@ describe('AvisaClient.setAdminsOnly', () => {
     expect(trace[0]).toContain('/group/announce: respondeu');
   });
 });
+
+describe('AvisaClient.communityOf', () => {
+  it('acha a comunidade e o grupo de avisos pela lista de grupos', async () => {
+    const groups = [
+      { JID: 'sub@g.us', Name: 'Rolês', LinkedParentJID: 'com@g.us', IsDefaultSubGroup: false },
+      { JID: 'com@g.us', Name: 'Turma', IsParent: true, LinkedParentJID: '' },
+      { JID: 'avisos@g.us', Name: 'Turma', LinkedParentJID: 'com@g.us', IsDefaultSubGroup: true, Participants: [{ JID: '5511999990000@s.whatsapp.net', IsAdmin: true }] },
+      { JID: 'solto@g.us', Name: 'Solto', LinkedParentJID: '' },
+    ];
+    const fake = (async () => new Response(JSON.stringify({ data: { Groups: groups } }))) as unknown as typeof fetch;
+    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake);
+    expect(await c.communityOf('sub@g.us', '5511999990000')).toEqual({ parentJid: 'com@g.us', name: 'Turma', groupName: 'Rolês', announceJid: 'avisos@g.us', botIsAdmin: true });
+    expect(await c.communityOf('sub@g.us', '5511888880000')).toMatchObject({ announceJid: 'avisos@g.us' });
+    expect(await c.communityOf('solto@g.us')).toBeNull();
+  });
+});

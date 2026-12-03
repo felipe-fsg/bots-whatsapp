@@ -75,6 +75,22 @@ export interface WhatsAppProvider extends WhatsAppSender {
   removeParticipant?(chatJid: string, jid: string): Promise<void>;
   /** Liga (true) ou desliga o "só admins mandam mensagens" do grupo. O número do bot precisa ser admin. */
   setAdminsOnly?(chatJid: string, on: boolean, trace?: string[]): Promise<'ok' | 'unverified' | void>;
+  /**
+   * Se o grupo faz parte de uma Comunidade do WhatsApp: o id da comunidade e o grupo de avisos dela
+   * (announceJid null se o número do bot não enxerga esse grupo). null se o grupo não é de comunidade.
+   */
+  communityOf?(chatJid: string, ownPhone?: string): Promise<CommunityInfo | null>;
+}
+
+export interface CommunityInfo {
+  parentJid: string;
+  /** Nome da comunidade, quando a lista de grupos traz. */
+  name?: string;
+  /** Nome do próprio grupo (subgrupo), para dizer de onde vem o aviso. */
+  groupName?: string;
+  announceJid: string | null;
+  /** O número do bot é admin do grupo de avisos (só admins postam lá). undefined = não deu para saber. */
+  botIsAdmin?: boolean;
 }
 
 export interface ImageInput {

@@ -1,4 +1,4 @@
-import type { GroupMember, WhatsAppProvider } from '../types.js';
+import type { CommunityInfo, GroupMember, WhatsAppProvider } from '../types.js';
 import { digits } from '../phone.js';
 
 /** Cliente da AvisaAPI para um número de WhatsApp. */
@@ -119,6 +119,30 @@ export class AvisaClient implements WhatsAppProvider {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const res: any = await this.call('GET', '/group/list');
     return res?.data?.data?.Groups ?? res?.data?.Groups ?? res?.Groups ?? [];
+  }
+
+  /**
+   * Comunidade do grupo. A AvisaAPI (whatsmeow) devolve na lista de grupos: LinkedParentJID (a comunidade
+   * de um subgrupo), IsParent (a própria comunidade) e IsDefaultSubGroup (o grupo de avisos dela).
+   */
+  async communityOf(chatJid: string, ownPhone?: string): Promise<CommunityInfo | null> {
+    const groups = await this.groups();
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    const parentOf = (g: any) => str(g?.LinkedParentJID) ?? str(g?.GroupLinkedParent?.LinkedParentJID) ?? str(g?.linkedParentJid) ?? str(g?.linkedParent);
+    const group = groups.find((g) => g.JID === chatJid);
+    const parentJid = parentOf(group);
+    if (!parentJid) return null;
+    const isDefault = (g: any) => g?.IsDefaultSubGroup === true || g?.GroupIsDefaultSub?.IsDefaultSubGroup === true || g?.isDefaultSubGroup === true;
+    const announce = groups.find((g) => g.JID !== chatJid && parentOf(g) === parentJid && isDefault(g));
+    const parent = groups.find((g) => g.JID === parentJid);
+    const name = str(parent?.Name) ?? str(parent?.GroupName?.Name) ?? str(announce?.Name);
+    let botIsAdmin: boolean | undefined;
+    if (announce && ownPhone) {
+      const me = (announce.Participants ?? []).find((p: any) => digits(p.PhoneNumber ?? p.JID) === digits(ownPhone));
+      botIsAdmin = me ? me.IsAdmin === true || me.IsSuperAdmin === true : undefined;
+    }
+    const groupName = str(group?.Name) ?? str(group?.GroupName?.Name);
+    return { parentJid, ...(name ? { name } : {}), ...(groupName ? { groupName } : {}), announceJid: announce ? String(announce.JID) : null, ...(botIsAdmin === undefined ? {} : { botIsAdmin }) };
   }
 
   /** A AvisaAPI devolve todos os grupos do número; pode levar ~30 s. */

@@ -56,6 +56,7 @@ export function helpText(): string {
     '• #suporte + o problema ou a melhoria - manda o pedido para a equipe do bot resolver',
     '• #fechargrupo / #abrirgrupo - só admins mandam mensagens / libera para todos',
     '• #ativarlembretes / #desativarlembretes - liga ou desliga os lembretes da agenda',
+    '• #comunidade - mostra se o grupo é de uma Comunidade do WhatsApp; #ativarcomunidade / #desativarcomunidade postam os lembretes da agenda, com os detalhes, também no grupo de avisos (o bot precisa ser admin da comunidade)',
   ].join('\n');
 }
 
