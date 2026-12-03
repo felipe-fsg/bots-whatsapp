@@ -127,7 +127,7 @@ async function schedule(ctx: BotContext, msg: InboundMessage, extra: string): Pr
   }
   const suggestion = msg.quoted?.text ?? '';
   if (!suggestion && !extra) {
-    await ctx.reply('📅 Para agendar, responda à mensagem com a sugestão do evento usando #agendar. Ou escreva direto: #agendar Nome | 15/11 19h | Local');
+    await ctx.reply('📅 Para agendar, responda à mensagem com a sugestão do evento usando #agendar. Ou escreva direto: #agendar Nome / 15/11 19h / Local');
     return;
   }
 
@@ -151,7 +151,7 @@ async function schedule(ctx: BotContext, msg: InboundMessage, extra: string): Pr
     }
   }
   if (!draft?.title || !draft.date) {
-    await ctx.reply('🤔 Não consegui entender o nome ou a data do evento. Escreva assim: #agendar Nome do evento | 15/11 19h | Local');
+    await ctx.reply('🤔 Não consegui entender o nome ou a data do evento. Escreva assim: #agendar Nome do evento / 15/11 19h / Local');
     return;
   }
   draft.capacity ??= capacityOf(`${extra} ${suggestion}`);
@@ -178,7 +178,7 @@ async function schedule(ctx: BotContext, msg: InboundMessage, extra: string): Pr
   const info = [
     draft.place && `📍 ${draft.place}`,
     organizerName && `🙋 Organização: ${organizerName}`,
-    draft.capacity ? `🎟️ Vagas: ${draft.capacity}` : '🎟️ Vagas: indefinido (para pôr limite: #vagas nome do evento | 20)',
+    draft.capacity ? `🎟️ Vagas: ${draft.capacity}` : '🎟️ Vagas: indefinido (para pôr limite: #vagas nome do evento / 20)',
   ].filter(Boolean);
   await ctx.reply(
     [`📅 Evento agendado: *${draft.title}*`, `🗓️ ${when({ starts_on: draft.date, start_time: draft.time })}`, ...info, '', `Quem vai, mande: #comparecer ${draft.title}`].join('\n'),
@@ -222,7 +222,7 @@ async function attend(ctx: BotContext, msg: InboundMessage, name: string, going:
   }
 }
 
-/** #vagas evento | 20: muda o limite de vagas (admin ou organizador). "indefinido" tira o limite. Sem número, mostra. */
+/** #vagas evento / 20: muda o limite de vagas (admin ou organizador). "indefinido" tira o limite. Sem número, mostra. */
 async function seats(ctx: BotContext, msg: InboundMessage, name: string, value: string): Promise<void> {
   const events = await upcoming(ctx);
   const found = matchEvent(events, name);
@@ -237,11 +237,11 @@ async function seats(ctx: BotContext, msg: InboundMessage, name: string, value: 
   }
   const n = /^\d+$/.test(value) ? Number(value) : null;
   if (n === null && !/^(indefinid[oa]|sem limite|ilimitad[oa]|livre)$/i.test(value)) {
-    await ctx.reply('🤔 Não entendi a quantidade. Ex.: #vagas Churrasco | 20 (ou #vagas Churrasco | indefinido para tirar o limite)');
+    await ctx.reply('🤔 Não entendi a quantidade. Ex.: #vagas Churrasco / 20 (ou #vagas Churrasco / indefinido para tirar o limite)');
     return;
   }
   if (n === 0) {
-    await ctx.reply('🤔 O evento precisa de pelo menos 1 vaga. Para tirar o limite: #vagas nome do evento | indefinido');
+    await ctx.reply('🤔 O evento precisa de pelo menos 1 vaga. Para tirar o limite: #vagas nome do evento / indefinido');
     return;
   }
   await ctx.sql`update events set capacity = ${n} where id = ${found.id}`;
@@ -270,7 +270,7 @@ async function canManage(ctx: BotContext, msg: InboundMessage, e: EventRow): Pro
   return (!!e.organizer_phone && e.organizer_phone === digits(msg.senderPhone)) || (await ctx.isAdmin(msg.senderPhone));
 }
 
-/** #detalhar evento: mostra o texto detalhado. Admin/organizador grava com "#detalhar evento | texto" (ou texto nas linhas de baixo). */
+/** #detalhar evento: mostra o texto detalhado. Admin/organizador grava com "#detalhar evento / texto" (ou texto nas linhas de baixo). */
 async function details(ctx: BotContext, msg: InboundMessage, name: string, text: string | null): Promise<void> {
   const events = await upcoming(ctx);
   const found = matchEvent(events, name);
@@ -294,7 +294,7 @@ async function details(ctx: BotContext, msg: InboundMessage, name: string, text:
   const L = [`📅 *${found.title}*`, `🗓️ ${when(found)}`];
   if (found.place) L.push(`📍 ${found.place}`);
   if (found.organizer_name) L.push(`🙋 Organização: ${found.organizer_name}`);
-  L.push('', found.details ? `📝 *Detalhes*\n${found.details}` : '📝 Este evento ainda não tem detalhes. Um admin ou quem organiza pode pôr com: #detalhar nome do evento | texto');
+  L.push('', found.details ? `📝 *Detalhes*\n${found.details}` : '📝 Este evento ainda não tem detalhes. Um admin ou quem organiza pode pôr com: #detalhar nome do evento / texto');
   L.push('', seatsLine(found), ...peopleLines(found, ''));
   L.push('', `Para ir: #comparecer ${found.title}`);
   await ctx.reply(L.join('\n'));
@@ -316,7 +316,7 @@ async function removeAttendee(ctx: BotContext, msg: InboundMessage, person: stri
     person = '';
   }
   if (!phone && !person) {
-    await ctx.reply('🤔 Diga quem sair da lista. Ex.: #removerconfirmado Ana | Churrasco (ou marque a pessoa com @)');
+    await ctx.reply('🤔 Diga quem sair da lista. Ex.: #removerconfirmado Ana / Churrasco (ou marque a pessoa com @)');
     return;
   }
 
@@ -363,7 +363,7 @@ async function removeAttendee(ctx: BotContext, msg: InboundMessage, person: stri
   const evIds = new Set(hits.map((h) => h.e.id));
   if (evIds.size > 1) {
     const titles = [...new Set(hits.map((h) => h.e.title))];
-    await ctx.reply(`🤔 ${hits[0]!.name} está em mais de um evento: ${titles.join(', ')}. Diga qual: #removerconfirmado ${hits[0]!.name} | nome do evento`);
+    await ctx.reply(`🤔 ${hits[0]!.name} está em mais de um evento: ${titles.join(', ')}. Diga qual: #removerconfirmado ${hits[0]!.name} / nome do evento`);
     return;
   }
   if (new Set(hits.map((h) => h.phone)).size > 1) {
