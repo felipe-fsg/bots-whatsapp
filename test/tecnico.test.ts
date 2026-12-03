@@ -188,6 +188,37 @@ describe('bot técnico', () => {
     expect((await sql`select status from tecnico_cards where bot_msg_id = 'BOT1'`)[0]!.status).toBe('corrigida');
   });
 
+  it('/ensinar grava solução nova do sênior, que vale nas dúvidas e pode ser corrigida ou excluída', async () => {
+    await send({ phone: '5511933333333', at: now.value.toISOString(), text: '/ensinar 4008S condutividade alta: trocar o sensor' });
+    expect(wa.last()).toContain('Só sêniores');
+    expect(kb.inserted).toHaveLength(0);
+
+    await send({ phone: '5511944444444', at: now.value.toISOString(), text: '/ensinar curto' });
+    expect(wa.last()).toContain('Escreva a solução');
+
+    await send({ phone: '5511944444444', at: now.value.toISOString(), text: '/Ensinar 4008S condutividade alta depois da desinfecção: trocar o sensor' });
+    expect(wa.last()).toContain('*Solução gravada na base* por Rafael Zeni em 09/11/2026');
+    const [card] = await sql`select * from tecnico_cards`;
+    expect(card).toMatchObject({ status: 'ensinada', bot_msg_id: 'BOT1', question: '', ensinada: true });
+    const id = `C${String(card!.id).padStart(5, '0')}`;
+    expect(kb.inserted[0]!.content).toContain('SOLUÇÃO ENSINADA PELO SÊNIOR Rafael Zeni');
+    expect(kb.inserted[0]!.metadata).toMatchObject({ id, tipo: 'card_revisado', situacao: 'confirmada' });
+
+    kb.fichas = [{ content: kb.inserted[0]!.content, metadata: { ...kb.inserted[0]!.metadata } }];
+    llm.reply = 'Troque o sensor.\nFONTES: ' + id;
+    await send({ phone: '5511933333333', at: now.value.toISOString(), text: '/duvida 4008S condutividade' });
+    expect(llm.users[0]).toContain(`[${id}]`);
+    expect(wa.last()).toContain('✅ _Baseada em resposta revisada por Rafael Zeni em 09/11/2026._');
+
+    await send({ phone: '5511944444444', at: now.value.toISOString(), text: '/corrigir é o sensor de temperatura', quoted: { id: 'BOT1', participant: 'x@lid' } });
+    expect(wa.last()).toContain('Correção registrada');
+    expect(kb.inserted[1]!.content).toContain('SOLUÇÃO ENSINADA ANTES POR SÊNIOR');
+    expect(kb.inserted[1]!.content).not.toContain('PERGUNTA DO TÉCNICO');
+
+    await send({ phone: '5511944444444', at: now.value.toISOString(), text: '/excluir', quoted: { id: 'BOT1', participant: 'x@lid' } });
+    expect(wa.last()).toContain('Resposta tirada de uso');
+  });
+
   it('responde /duvida na legenda da foto e avisa quando a foto não chegou', async () => {
     await send({ phone: '5511933333333', name: 'Emerson', at: now.value.toISOString(), image: { sha: 'abc', caption: '/duvida que erro é esse?' } });
     expect(wa.last()).toContain('*Dúvida de Emerson:* que erro é esse?');
