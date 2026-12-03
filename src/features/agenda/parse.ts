@@ -9,7 +9,9 @@ export type AgendaCommand =
   /** Sem `details`: mostra os detalhes. Com `details`: admin/organizador grava. */
   | { type: 'detalhar'; name: string; details: string | null }
   /** Admin tira alguém da lista de confirmados: "pessoa | evento" ou só "pessoa". */
-  | { type: 'remover'; person: string; name: string };
+  | { type: 'remover'; person: string; name: string }
+  /** Admin/organizador muda o limite de vagas ("20" ou "indefinido"); sem valor, mostra. */
+  | { type: 'vagas'; name: string; value: string };
 
 /** Comandos da agenda. Aceita com ou sem acento e com o nome do evento entre aspas. */
 export function parseAgendaCommand(text: string): AgendaCommand | null {
@@ -30,6 +32,13 @@ export function parseAgendaCommand(text: string): AgendaCommand | null {
     // "pessoa | evento"; também aceita "pessoa / evento" e "pessoa - evento" (com espaços em volta).
     const [person = '', ...ev] = t.replace(/^#\S+/, '').split(/\||\s\/\s|\s[-–—]\s/);
     return { type: 'remover', person: stripQuotes(person.trim()), name: stripQuotes(ev.join(' ').trim()) };
+  }
+  if (/^#(vagas|vaga|limitevagas|limitedevagas|editarvagas)\b/i.test(t)) {
+    const body = t.replace(/^#\S+/, '').trim();
+    const [a = '', ...b] = body.split(/\||\s\/\s|\s[-–—]\s/);
+    if (b.length) return { type: 'vagas', name: stripQuotes(a.trim()), value: b.join(' ').replace(/\s*vagas?$/i, '').trim() };
+    const m = body.match(/^(.*?)\s*\b(\d+|indefinid[oa]|sem limite|ilimitad[oa])(?:\s*vagas?)?$/i);
+    return m ? { type: 'vagas', name: stripQuotes(m[1]!.trim()), value: m[2]! } : { type: 'vagas', name: stripQuotes(body), value: '' };
   }
   if (/^#(agenda|eventos)\b/i.test(t)) return { type: 'agenda' };
   return null;
@@ -66,6 +75,8 @@ export interface EventDraft {
   time: string | null; // HH:mm
   place: string | null;
   organizer: string | null;
+  /** Limite de vagas; null = indefinido. */
+  capacity: number | null;
 }
 
 /**
@@ -73,11 +84,22 @@ export interface EventDraft {
  * Devolve null se não tiver ao menos nome e data.
  */
 export function parseExplicit(text: string, today: string): EventDraft | null {
-  const parts = text.split(/\s*[|;]\s*/).filter(Boolean);
+  let parts = text.split(/\s*[|;]\s*/).filter(Boolean);
+  // Qualquer parte "20 vagas" / "vagas 20" é o limite de vagas.
+  const capPart = parts.find((p) => capacityOf(p) !== null && /^\s*(\d+\s*vagas?|vagas?:?\s*\d+)\s*$/i.test(p));
+  const capacity = capPart ? capacityOf(capPart) : null;
+  parts = parts.filter((p) => p !== capPart);
   if (parts.length < 2) return null;
   const when = parseWhen(parts[1]!, today);
   if (!when) return null;
-  return { title: parts[0]!, date: when.date, time: when.time, place: parts[2] ?? null, organizer: parts[3] ?? null };
+  return { title: parts[0]!, date: when.date, time: when.time, place: parts[2] ?? null, organizer: parts[3] ?? null, capacity };
+}
+
+/** "20 vagas", "vagas: 20", "limite de 20 vagas" -> 20. */
+export function capacityOf(text: string): number | null {
+  const m = text.match(/(\d+)\s*vagas?\b/i) ?? text.match(/\bvagas?:?\s*(\d+)/i);
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 && n < 100000 ? n : null;
 }
 
 /** '15/11', '15/11/2026', '15/11 19h', '15/11 às 19:30'. Ano omitido = próxima ocorrência. */
@@ -105,5 +127,5 @@ ${extra ? `Complemento do admin: """${extra}"""\n` : ''}
 Extraia os dados do evento. Datas relativas ("sábado", "dia 15", "semana que vem") devem virar a próxima data correspondente a partir de hoje. Se a informação não estiver no texto, use null. Não invente.
 
 Responda só com JSON neste formato:
-{"title": "nome curto do evento", "date": "AAAA-MM-DD ou null", "time": "HH:mm ou null", "place": "local ou null", "organizer": "nome de quem organiza, se o texto disser, ou null"}`;
+{"title": "nome curto do evento", "date": "AAAA-MM-DD ou null", "time": "HH:mm ou null", "place": "local ou null", "organizer": "nome de quem organiza, se o texto disser, ou null", "capacity": "número de vagas, se o texto disser, ou null"}`;
 }

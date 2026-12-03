@@ -2,7 +2,7 @@ import type { BotContext, BotModule, InboundMessage } from '../../core/types.js'
 import { local } from '../../core/time.js';
 import { digits } from '../../core/phone.js';
 import { REMINDER_CRON, handleReminderCommand, reminderJob } from './lembretes.js';
-import { eventPrompt, matchEvent, normalize, parseAgendaCommand, parseExplicit, type EventDraft } from './parse.js';
+import { capacityOf, eventPrompt, matchEvent, normalize, parseAgendaCommand, parseExplicit, type EventDraft } from './parse.js';
 
 interface EventRow {
   id: string;
@@ -13,9 +13,17 @@ interface EventRow {
   organizer_name: string | null;
   organizer_phone: string | null;
   details: string | null;
+  /** Limite de vagas; null = indefinido. */
+  capacity: number | null;
+  /** Só os confirmados (fora da lista de espera). */
   attendees: string[];
-  /** Telefones na mesma ordem de `attendees`. */
-  attendee_phones: string[];
+  /** Lista de espera, na ordem de chegada. */
+  waitlist: string[];
+  /** Todo mundo (confirmados e espera) com o telefone na mesma posição, para #removerconfirmado. */
+  all_names: string[];
+  all_phones: string[];
+  /** true = na lista de espera, na mesma posição de `all_names`. */
+  all_wait: boolean[];
 }
 
 const WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
@@ -33,12 +41,58 @@ function today(ctx: BotContext): string {
 /** Eventos de hoje em diante. Um evento sai da lista no dia seguinte à data dele. */
 async function upcoming(ctx: BotContext): Promise<EventRow[]> {
   return ctx.sql<EventRow[]>`
-    select e.id, e.title, e.starts_on, e.start_time, e.place, e.organizer_name, e.organizer_phone, e.details,
-           coalesce(array_agg(a.name order by a.created_at) filter (where a.name is not null), '{}') as attendees,
-           coalesce(array_agg(a.phone order by a.created_at) filter (where a.phone is not null), '{}') as attendee_phones
+    select e.id, e.title, e.starts_on, e.start_time, e.place, e.organizer_name, e.organizer_phone, e.details, e.capacity,
+           coalesce(array_agg(a.name order by a.created_at) filter (where a.name is not null and not a.waitlist), '{}') as attendees,
+           coalesce(array_agg(a.name order by a.created_at) filter (where a.name is not null and a.waitlist), '{}') as waitlist,
+           coalesce(array_agg(a.name order by a.created_at) filter (where a.name is not null), '{}') as all_names,
+           coalesce(array_agg(a.phone order by a.created_at) filter (where a.phone is not null), '{}') as all_phones,
+           coalesce(array_agg(a.waitlist order by a.created_at) filter (where a.phone is not null), '{}') as all_wait
     from events e left join event_attendees a on a.event_id = e.id
     where e.bot_id = ${ctx.bot.id} and e.status = 'agendado' and e.starts_on >= ${today(ctx)}
     group by e.id order by e.starts_on, e.start_time nulls last, e.created_at`;
+}
+
+/** "🎟️ Vagas: 8 de 20 (12 confirmados)" / "🎟️ Vagas: esgotadas (20)" / "🎟️ Vagas: indefinido". */
+function seatsLine(e: Pick<EventRow, 'capacity' | 'attendees'>): string {
+  if (!e.capacity) return '🎟️ Vagas: indefinido';
+  const left = e.capacity - e.attendees.length;
+  return left > 0 ? `🎟️ Vagas restantes: ${left} de ${e.capacity}` : `🎟️ Vagas: *esgotadas* (${e.capacity})`;
+}
+
+/** Confirmados e lista de espera, um nome por linha. */
+function peopleLines(e: Pick<EventRow, 'attendees' | 'waitlist'>, indent: string): string[] {
+  const L = [`${indent}✅ Confirmados (${e.attendees.length})${e.attendees.length ? ':' : ''}`];
+  for (const n of e.attendees) L.push(`${indent}   • ${n}`);
+  if (e.waitlist.length) {
+    L.push(`${indent}⏳ Lista de espera (${e.waitlist.length}):`);
+    e.waitlist.forEach((n, i) => L.push(`${indent}   ${i + 1}. ${n}`));
+  }
+  return L;
+}
+
+/**
+ * Passa gente da lista de espera para confirmado enquanto houver vaga (ou todos, se a vaga for indefinida).
+ * Devolve os nomes promovidos.
+ */
+async function promoteWaitlist(ctx: BotContext, eventId: string): Promise<string[]> {
+  const rows = await ctx.sql<{ name: string }[]>`
+    with ev as (
+      select e.capacity, (select count(*) from event_attendees where event_id = e.id and not waitlist)::int as taken
+      from events e where e.id = ${eventId}
+    ), nxt as (
+      select a.phone from event_attendees a, ev
+      where a.event_id = ${eventId} and a.waitlist
+      order by a.created_at
+      limit (select case when capacity is null then null else greatest(capacity - taken, 0) end from ev)
+    )
+    update event_attendees set waitlist = false
+    where event_id = ${eventId} and phone in (select phone from nxt)
+    returning name`;
+  return rows.map((r) => r.name);
+}
+
+function promotedText(names: string[], title: string): string {
+  return names.length ? `\n🎉 ${names.join(', ')} ${names.length > 1 ? 'saíram' : 'saiu'} da lista de espera e ${names.length > 1 ? 'estão confirmados' : 'está confirmado(a)'} em *${title}*!` : '';
 }
 
 function listText(events: EventRow[]): string {
@@ -48,8 +102,8 @@ function listText(events: EventRow[]): string {
     L.push('', `${i + 1}. *${e.title}* - ${when(e)}`);
     const info = [e.place && `📍 ${e.place}`, e.organizer_name && `🙋 ${e.organizer_name}`].filter(Boolean).join(' · ');
     if (info) L.push(`   ${info}`);
-    L.push(`   ✅ Confirmados (${e.attendees.length})${e.attendees.length ? ':' : ''}`);
-    for (const name of e.attendees) L.push(`      • ${name}`);
+    L.push(`   ${seatsLine(e)}`);
+    L.push(...peopleLines(e, '   '));
     if (e.details) L.push(`   ℹ️ Detalhes: #detalhar ${e.title}`);
   });
   L.push('', 'Para ir: #comparecer nome do evento');
@@ -90,6 +144,7 @@ async function schedule(ctx: BotContext, msg: InboundMessage, extra: string): Pr
         time: /^\d{2}:\d{2}$/.test(j.time ?? '') ? j.time : null,
         place: j.place ? String(j.place) : null,
         organizer: j.organizer ? String(j.organizer) : null,
+        capacity: Number(j.capacity) > 0 ? Math.floor(Number(j.capacity)) : null,
       };
     } catch (err) {
       ctx.log.warn({ err: String(err) }, 'IA falhou ao ler o evento');
@@ -99,6 +154,7 @@ async function schedule(ctx: BotContext, msg: InboundMessage, extra: string): Pr
     await ctx.reply('🤔 Não consegui entender o nome ou a data do evento. Escreva assim: #agendar Nome do evento | 15/11 19h | Local');
     return;
   }
+  draft.capacity ??= capacityOf(`${extra} ${suggestion}`);
   if (draft.date < day) {
     await ctx.reply(`🤔 A data ${draft.date.split('-').reverse().join('/')} já passou. Confira e mande de novo.`);
     return;
@@ -110,16 +166,20 @@ async function schedule(ctx: BotContext, msg: InboundMessage, extra: string): Pr
   const organizerName = draft.organizer || (suggesterPhone ? await ctx.nameOf(suggesterPhone) : msg.pushName) || null;
 
   const rows = await ctx.sql<{ id: string }[]>`
-    insert into events (bot_id, title, starts_on, start_time, place, organizer_name, organizer_phone, source_msg_id, created_by)
+    insert into events (bot_id, title, starts_on, start_time, place, organizer_name, organizer_phone, source_msg_id, created_by, capacity)
     values (${ctx.bot.id}, ${draft.title.slice(0, 80)}, ${draft.date}, ${draft.time}, ${draft.place}, ${organizerName},
-            ${digits(organizerPhone)}, ${msg.quoted?.messageId ?? null}, ${msg.senderPhone})
+            ${digits(organizerPhone)}, ${msg.quoted?.messageId ?? null}, ${msg.senderPhone}, ${draft.capacity})
     on conflict (bot_id, source_msg_id) where source_msg_id is not null do nothing
     returning id`;
   if (!rows.length) {
     await ctx.reply('📅 Essa sugestão já está na agenda. Mande #agenda para ver.');
     return;
   }
-  const info = [draft.place && `📍 ${draft.place}`, organizerName && `🙋 Organização: ${organizerName}`].filter(Boolean);
+  const info = [
+    draft.place && `📍 ${draft.place}`,
+    organizerName && `🙋 Organização: ${organizerName}`,
+    draft.capacity ? `🎟️ Vagas: ${draft.capacity}` : '🎟️ Vagas: indefinido (para pôr limite: #vagas nome do evento | 20)',
+  ].filter(Boolean);
   await ctx.reply(
     [`📅 Evento agendado: *${draft.title}*`, `🗓️ ${when({ starts_on: draft.date, start_time: draft.time })}`, ...info, '', `Quem vai, mande: #comparecer ${draft.title}`].join('\n'),
   );
@@ -130,15 +190,67 @@ async function attend(ctx: BotContext, msg: InboundMessage, name: string, going:
   const found = matchEvent(events, name);
   if (!found || Array.isArray(found)) return ambiguous(ctx, found, events);
   const who = (await ctx.nameOf(msg.senderPhone)) || msg.pushName || `+${msg.senderPhone}`;
+  const phone = digits(msg.senderPhone);
+  const idx = found.all_phones.indexOf(phone);
+  const onWait = idx >= 0 && found.all_wait[idx] === true;
   if (going) {
-    await ctx.sql`insert into event_attendees (event_id, phone, name) values (${found.id}, ${digits(msg.senderPhone)}, ${who})
+    if (idx >= 0) {
+      await ctx.sql`update event_attendees set name = ${who} where event_id = ${found.id} and phone = ${phone}`;
+      await ctx.reply(
+        onWait
+          ? `⏳ ${who}, você já está na lista de espera de *${found.title}* (posição ${found.all_wait.slice(0, idx).filter(Boolean).length + 1}).`
+          : `✅ ${who}, você já está confirmado(a) em *${found.title}*.`,
+      );
+      return;
+    }
+    const full = !!found.capacity && found.attendees.length >= found.capacity;
+    await ctx.sql`insert into event_attendees (event_id, phone, name, waitlist) values (${found.id}, ${phone}, ${who}, ${full})
       on conflict (event_id, phone) do update set name = excluded.name`;
-    const total = found.attendees.includes(who) ? found.attendees.length : found.attendees.length + 1;
-    await ctx.reply(`✅ ${who} confirmou presença em *${found.title}* (${when(found)}). Já são ${total} confirmados.`);
+    if (full) {
+      await ctx.reply(
+        `⏳ As vagas de *${found.title}* esgotaram (${found.capacity}). ${who} entrou na *lista de espera*, posição ${found.waitlist.length + 1}. Se alguém desistir, você entra automaticamente.`,
+      );
+      return;
+    }
+    const total = found.attendees.length + 1;
+    const seats = found.capacity ? ` Restam ${found.capacity - total} de ${found.capacity} vagas.` : '';
+    await ctx.reply(`✅ ${who} confirmou presença em *${found.title}* (${when(found)}). Já são ${total} confirmados.${seats}`);
   } else {
-    await ctx.sql`delete from event_attendees where event_id = ${found.id} and phone = ${digits(msg.senderPhone)}`;
-    await ctx.reply(`👋 ${who} saiu da lista de *${found.title}*.`);
+    await ctx.sql`delete from event_attendees where event_id = ${found.id} and phone = ${phone}`;
+    const promoted = idx >= 0 && !onWait ? await promoteWaitlist(ctx, found.id) : [];
+    await ctx.reply(`👋 ${who} saiu da ${onWait ? 'lista de espera' : 'lista'} de *${found.title}*.${promotedText(promoted, found.title)}`);
   }
+}
+
+/** #vagas evento | 20: muda o limite de vagas (admin ou organizador). "indefinido" tira o limite. Sem número, mostra. */
+async function seats(ctx: BotContext, msg: InboundMessage, name: string, value: string): Promise<void> {
+  const events = await upcoming(ctx);
+  const found = matchEvent(events, name);
+  if (!found || Array.isArray(found)) return ambiguous(ctx, found, events);
+  if (!value) {
+    await ctx.reply(`*${found.title}*\n${seatsLine(found)} · ✅ ${found.attendees.length} confirmados${found.waitlist.length ? ` · ⏳ ${found.waitlist.length} na espera` : ''}`);
+    return;
+  }
+  if (!(await canManage(ctx, msg, found))) {
+    await ctx.reply('🛡️ Só os admins ou quem organiza o evento podem mudar as vagas.');
+    return;
+  }
+  const n = /^\d+$/.test(value) ? Number(value) : null;
+  if (n === null && !/^(indefinid[oa]|sem limite|ilimitad[oa]|livre)$/i.test(value)) {
+    await ctx.reply('🤔 Não entendi a quantidade. Ex.: #vagas Churrasco | 20 (ou #vagas Churrasco | indefinido para tirar o limite)');
+    return;
+  }
+  if (n === 0) {
+    await ctx.reply('🤔 O evento precisa de pelo menos 1 vaga. Para tirar o limite: #vagas nome do evento | indefinido');
+    return;
+  }
+  await ctx.sql`update events set capacity = ${n} where id = ${found.id}`;
+  const promoted = await promoteWaitlist(ctx, found.id);
+  const L = [n ? `🎟️ *${found.title}* agora tem ${n} vagas.` : `🎟️ *${found.title}* agora tem vagas *indefinidas* (sem limite).`];
+  if (n && found.attendees.length > n) {
+    L.push(`⚠️ Já há ${found.attendees.length} confirmados, mais que as vagas. Ninguém foi tirado; se precisar, use #removerconfirmado.`);
+  }
+  await ctx.reply(L.join('\n') + promotedText(promoted, found.title));
 }
 
 async function cancel(ctx: BotContext, msg: InboundMessage, name: string): Promise<void> {
@@ -183,8 +295,7 @@ async function details(ctx: BotContext, msg: InboundMessage, name: string, text:
   if (found.place) L.push(`📍 ${found.place}`);
   if (found.organizer_name) L.push(`🙋 Organização: ${found.organizer_name}`);
   L.push('', found.details ? `📝 *Detalhes*\n${found.details}` : '📝 Este evento ainda não tem detalhes. Um admin ou quem organiza pode pôr com: #detalhar nome do evento | texto');
-  L.push('', `✅ Confirmados (${found.attendees.length})${found.attendees.length ? ':' : ''}`);
-  for (const n of found.attendees) L.push(`   • ${n}`);
+  L.push('', seatsLine(found), ...peopleLines(found, ''));
   L.push('', `Para ir: #comparecer ${found.title}`);
   await ctx.reply(L.join('\n'));
 }
@@ -232,15 +343,15 @@ async function removeAttendee(ctx: BotContext, msg: InboundMessage, person: stri
   const n = normalize(person);
   const hits: { e: EventRow; phone: string; name: string }[] = [];
   for (const e of pool) {
-    e.attendees.forEach((an, i) => {
-      const ap = e.attendee_phones[i]!;
+    e.all_names.forEach((an, i) => {
+      const ap = e.all_phones[i]!;
       if (phone ? ap === phone : normalize(an) === n) hits.push({ e, phone: ap, name: an });
     });
   }
   if (!hits.length && !phone && n) {
     for (const e of pool) {
-      e.attendees.forEach((an, i) => {
-        if (normalize(an).includes(n)) hits.push({ e, phone: e.attendee_phones[i]!, name: an });
+      e.all_names.forEach((an, i) => {
+        if (normalize(an).includes(n)) hits.push({ e, phone: e.all_phones[i]!, name: an });
       });
     }
   }
@@ -264,8 +375,15 @@ async function removeAttendee(ctx: BotContext, msg: InboundMessage, person: stri
     await ctx.reply('🛡️ Só os admins ou quem organiza o evento podem tirar alguém da lista. Se for você, mande: #desistir nome do evento');
     return;
   }
+  const wasWaiting = hit.e.all_wait[hit.e.all_phones.indexOf(hit.phone)] === true;
   await ctx.sql`delete from event_attendees where event_id = ${hit.e.id} and phone = ${hit.phone}`;
-  await ctx.reply(`👋 ${hit.name} saiu da lista de *${hit.e.title}*. Agora são ${hit.e.attendees.length - 1} confirmados.`);
+  if (wasWaiting) {
+    await ctx.reply(`👋 ${hit.name} saiu da lista de espera de *${hit.e.title}*.`);
+    return;
+  }
+  const promoted = await promoteWaitlist(ctx, hit.e.id);
+  const total = hit.e.attendees.length - 1 + promoted.length;
+  await ctx.reply(`👋 ${hit.name} saiu da lista de *${hit.e.title}*. Agora são ${total} confirmados.${promotedText(promoted, hit.e.title)}`);
 }
 
 /** Agenda de eventos do grupo. Função do núcleo: vale para todos os bots, a qualquer momento. */
@@ -294,6 +412,9 @@ export const agenda: BotModule = {
         break;
       case 'detalhar':
         await details(ctx, msg, cmd.name, cmd.details);
+        break;
+      case 'vagas':
+        await seats(ctx, msg, cmd.name, cmd.value);
         break;
       case 'remover':
         await removeAttendee(ctx, msg, cmd.person, cmd.name);
