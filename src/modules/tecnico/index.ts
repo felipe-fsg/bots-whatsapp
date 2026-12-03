@@ -44,7 +44,7 @@ export function helpText(): string {
     '• /duvida + sua pergunta: equipamento, modelo, código de erro e o que já foi feito. Ex.: /duvida 4008S dando F04 na desinfecção',
     '• Também vale mandar uma *foto* (tela, placa) com /duvida na legenda',
     '• #resumo - o que rolou no grupo hoje (#resumo ontem para o dia anterior)',
-    '• #agenda - próximos eventos do grupo',
+    '• #agenda - próximos eventos do grupo (#detalhar nome do evento mostra os detalhes)',
     '• ?pesquisa + o que procurar - pesquisa na internet. Ex.: ?pesquisa manual da 5008S',
     '',
     '🛡️ *Sêniores* (respondendo à mensagem do bot)',

@@ -5,7 +5,11 @@ export type AgendaCommand =
   | { type: 'comparecer'; name: string }
   | { type: 'desistir'; name: string }
   | { type: 'agenda' }
-  | { type: 'cancelar'; name: string };
+  | { type: 'cancelar'; name: string }
+  /** Sem `details`: mostra os detalhes. Com `details`: admin/organizador grava. */
+  | { type: 'detalhar'; name: string; details: string | null }
+  /** Admin tira alguém da lista de confirmados: "pessoa | evento" ou só "pessoa". */
+  | { type: 'remover'; person: string; name: string };
 
 /** Comandos da agenda. Aceita com ou sem acento e com o nome do evento entre aspas. */
 export function parseAgendaCommand(text: string): AgendaCommand | null {
@@ -15,6 +19,17 @@ export function parseAgendaCommand(text: string): AgendaCommand | null {
   if (/^#comparecer\b/i.test(t)) return { type: 'comparecer', name: rest(/^#comparecer/i) };
   if (/^#(desistir|naovou|n[aã]ovou)\b/i.test(t)) return { type: 'desistir', name: rest(/^#\S+/) };
   if (/^#cancelarevento\b/i.test(t)) return { type: 'cancelar', name: rest(/^#cancelarevento/i) };
+  if (/^#(detalhar|detalhes)\b/i.test(t)) {
+    // Primeira linha (ou antes do |) = nome do evento; o resto = texto dos detalhes.
+    const body = t.replace(/^#\S+[ \t]*/, '');
+    const m = body.match(/^([^|\n]*)(?:\||\n)([\s\S]*)$/);
+    const details = m ? m[2]!.trim() : '';
+    return { type: 'detalhar', name: stripQuotes((m ? m[1]! : body).trim()), details: details || null };
+  }
+  if (/^#(removerconfirmado|tirarconfirmado|removerdoevento|tirardoevento)\b/i.test(t)) {
+    const [person = '', ...ev] = t.replace(/^#\S+/, '').split('|');
+    return { type: 'remover', person: stripQuotes(person.trim()), name: stripQuotes(ev.join('|').trim()) };
+  }
   if (/^#(agenda|eventos)\b/i.test(t)) return { type: 'agenda' };
   return null;
 }

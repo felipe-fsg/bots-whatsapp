@@ -2,7 +2,7 @@ import type { BotContext, BotModule, InboundMessage } from '../../core/types.js'
 import { local } from '../../core/time.js';
 import { digits } from '../../core/phone.js';
 import { REMINDER_CRON, handleReminderCommand, reminderJob } from './lembretes.js';
-import { eventPrompt, matchEvent, parseAgendaCommand, parseExplicit, type EventDraft } from './parse.js';
+import { eventPrompt, matchEvent, normalize, parseAgendaCommand, parseExplicit, type EventDraft } from './parse.js';
 
 interface EventRow {
   id: string;
@@ -11,7 +11,11 @@ interface EventRow {
   start_time: string | null;
   place: string | null;
   organizer_name: string | null;
+  organizer_phone: string | null;
+  details: string | null;
   attendees: string[];
+  /** Telefones na mesma ordem de `attendees`. */
+  attendee_phones: string[];
 }
 
 const WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'];
@@ -29,8 +33,9 @@ function today(ctx: BotContext): string {
 /** Eventos de hoje em diante. Um evento sai da lista no dia seguinte à data dele. */
 async function upcoming(ctx: BotContext): Promise<EventRow[]> {
   return ctx.sql<EventRow[]>`
-    select e.id, e.title, e.starts_on, e.start_time, e.place, e.organizer_name,
-           coalesce(array_agg(a.name order by a.created_at) filter (where a.name is not null), '{}') as attendees
+    select e.id, e.title, e.starts_on, e.start_time, e.place, e.organizer_name, e.organizer_phone, e.details,
+           coalesce(array_agg(a.name order by a.created_at) filter (where a.name is not null), '{}') as attendees,
+           coalesce(array_agg(a.phone order by a.created_at) filter (where a.phone is not null), '{}') as attendee_phones
     from events e left join event_attendees a on a.event_id = e.id
     where e.bot_id = ${ctx.bot.id} and e.status = 'agendado' and e.starts_on >= ${today(ctx)}
     group by e.id order by e.starts_on, e.start_time nulls last, e.created_at`;
@@ -43,7 +48,9 @@ function listText(events: EventRow[]): string {
     L.push('', `${i + 1}. *${e.title}* - ${when(e)}`);
     const info = [e.place && `📍 ${e.place}`, e.organizer_name && `🙋 ${e.organizer_name}`].filter(Boolean).join(' · ');
     if (info) L.push(`   ${info}`);
-    L.push(`   ✅ Confirmados (${e.attendees.length})${e.attendees.length ? `: ${e.attendees.join(', ')}` : ''}`);
+    L.push(`   ✅ Confirmados (${e.attendees.length})${e.attendees.length ? ':' : ''}`);
+    for (const name of e.attendees) L.push(`      • ${name}`);
+    if (e.details) L.push(`   ℹ️ Detalhes: #detalhar ${e.title}`);
   });
   L.push('', 'Para ir: #comparecer nome do evento');
   return L.join('\n');
@@ -146,6 +153,109 @@ async function cancel(ctx: BotContext, msg: InboundMessage, name: string): Promi
   await ctx.reply(`❌ Evento *${found.title}* (${when(found)}) cancelado.`);
 }
 
+/** Admin ou quem organiza o evento. */
+async function canManage(ctx: BotContext, msg: InboundMessage, e: EventRow): Promise<boolean> {
+  return (!!e.organizer_phone && e.organizer_phone === digits(msg.senderPhone)) || (await ctx.isAdmin(msg.senderPhone));
+}
+
+/** #detalhar evento: mostra o texto detalhado. Admin/organizador grava com "#detalhar evento | texto" (ou texto nas linhas de baixo). */
+async function details(ctx: BotContext, msg: InboundMessage, name: string, text: string | null): Promise<void> {
+  const events = await upcoming(ctx);
+  const found = matchEvent(events, name);
+  if (!found || Array.isArray(found)) return ambiguous(ctx, found, events);
+
+  if (text) {
+    if (!(await canManage(ctx, msg, found))) {
+      await ctx.reply('🛡️ Só os admins ou quem organiza o evento podem mudar os detalhes. Para ver: #detalhar nome do evento');
+      return;
+    }
+    const clear = /^(apagar|limpar|remover)$/i.test(text);
+    await ctx.sql`update events set details = ${clear ? null : text.slice(0, 3000)} where id = ${found.id}`;
+    await ctx.reply(
+      clear
+        ? `🗑️ Detalhes de *${found.title}* apagados.`
+        : `📝 Detalhes de *${found.title}* salvos. Para ver: #detalhar ${found.title}`,
+    );
+    return;
+  }
+
+  const L = [`📅 *${found.title}*`, `🗓️ ${when(found)}`];
+  if (found.place) L.push(`📍 ${found.place}`);
+  if (found.organizer_name) L.push(`🙋 Organização: ${found.organizer_name}`);
+  L.push('', found.details ? `📝 *Detalhes*\n${found.details}` : '📝 Este evento ainda não tem detalhes. Um admin ou quem organiza pode pôr com: #detalhar nome do evento | texto');
+  L.push('', `✅ Confirmados (${found.attendees.length})${found.attendees.length ? ':' : ''}`);
+  for (const n of found.attendees) L.push(`   • ${n}`);
+  L.push('', `Para ir: #comparecer ${found.title}`);
+  await ctx.reply(L.join('\n'));
+}
+
+/**
+ * Tira alguém da lista de confirmados (confirmou mas não vai). Só admin ou quem organiza.
+ * Pessoa pelo nome da lista, por @menção ou respondendo à mensagem dela. Evento opcional se a pessoa
+ * só estiver em um.
+ */
+async function removeAttendee(ctx: BotContext, msg: InboundMessage, person: string, name: string): Promise<void> {
+  const events = await upcoming(ctx);
+  // Quem: @menção ou mensagem respondida (aí o texto que sobra é o nome do evento); senão, o nome escrito.
+  const jid = msg.mentions[0] ?? (msg.quoted && !name ? msg.quoted.participant : undefined);
+  let phone = '';
+  if (jid) {
+    phone = digits(await ctx.contacts.phoneOf(jid, msg.chatJid).catch(() => ''));
+    if (!name) name = person.replace(/@\S+/g, '').trim();
+    person = '';
+  }
+  if (!phone && !person) {
+    await ctx.reply('🤔 Diga quem sair da lista. Ex.: #removerconfirmado Ana | Churrasco (ou marque a pessoa com @)');
+    return;
+  }
+
+  let pool = events;
+  if (name) {
+    const found = matchEvent(events, name);
+    if (!found || Array.isArray(found)) return ambiguous(ctx, found, events);
+    pool = [found];
+  }
+
+  // Todas as inscrições (evento, pessoa) que batem.
+  const n = normalize(person);
+  const hits: { e: EventRow; phone: string; name: string }[] = [];
+  for (const e of pool) {
+    e.attendees.forEach((an, i) => {
+      const ap = e.attendee_phones[i]!;
+      if (phone ? ap === phone : normalize(an) === n) hits.push({ e, phone: ap, name: an });
+    });
+  }
+  if (!hits.length && !phone && n) {
+    for (const e of pool) {
+      e.attendees.forEach((an, i) => {
+        if (normalize(an).includes(n)) hits.push({ e, phone: e.attendee_phones[i]!, name: an });
+      });
+    }
+  }
+  const who = person || 'essa pessoa';
+  if (!hits.length) {
+    await ctx.reply(`🤔 Não achei ${who} na lista de confirmados${pool.length === 1 ? ` de *${pool[0]!.title}*` : ''}. Veja os nomes com #agenda.`);
+    return;
+  }
+  const evIds = new Set(hits.map((h) => h.e.id));
+  if (evIds.size > 1) {
+    const titles = [...new Set(hits.map((h) => h.e.title))];
+    await ctx.reply(`🤔 ${hits[0]!.name} está em mais de um evento: ${titles.join(', ')}. Diga qual: #removerconfirmado ${hits[0]!.name} | nome do evento`);
+    return;
+  }
+  if (new Set(hits.map((h) => h.phone)).size > 1) {
+    await ctx.reply(`🤔 Tem mais de uma pessoa com esse nome: ${hits.map((h) => h.name).join(', ')}. Escreva o nome completo como aparece na #agenda.`);
+    return;
+  }
+  const hit = hits[0]!;
+  if (!(await canManage(ctx, msg, hit.e))) {
+    await ctx.reply('🛡️ Só os admins ou quem organiza o evento podem tirar alguém da lista. Se for você, mande: #desistir nome do evento');
+    return;
+  }
+  await ctx.sql`delete from event_attendees where event_id = ${hit.e.id} and phone = ${hit.phone}`;
+  await ctx.reply(`👋 ${hit.name} saiu da lista de *${hit.e.title}*. Agora são ${hit.e.attendees.length - 1} confirmados.`);
+}
+
 /** Agenda de eventos do grupo. Função do núcleo: vale para todos os bots, a qualquer momento. */
 export const agenda: BotModule = {
   id: 'agenda',
@@ -169,6 +279,12 @@ export const agenda: BotModule = {
         break;
       case 'cancelar':
         await cancel(ctx, msg, cmd.name);
+        break;
+      case 'detalhar':
+        await details(ctx, msg, cmd.name, cmd.details);
+        break;
+      case 'remover':
+        await removeAttendee(ctx, msg, cmd.person, cmd.name);
         break;
     }
     return true;

@@ -58,7 +58,7 @@ describe('agenda do grupo', () => {
 
     await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T13:05:00Z', text: '#agenda' });
     expect(w.wa.last()).toBe(
-      '📅 *Agenda do grupo*\n\n1. *Trilha da Pedra Grande* - sáb, 14/11 às 07:00\n   📍 Pedra Grande, Atibaia · 🙋 Bruno\n   ✅ Confirmados (2): Carla, Ana\n\n2. *Churrasco* - sex, 20/11 às 19:00\n   📍 Casa do Erick · 🙋 Felipe\n   ✅ Confirmados (1): Ana\n\nPara ir: #comparecer nome do evento',
+      '📅 *Agenda do grupo*\n\n1. *Trilha da Pedra Grande* - sáb, 14/11 às 07:00\n   📍 Pedra Grande, Atibaia · 🙋 Bruno\n   ✅ Confirmados (2):\n      • Carla\n      • Ana\n\n2. *Churrasco* - sex, 20/11 às 19:00\n   📍 Casa do Erick · 🙋 Felipe\n   ✅ Confirmados (1):\n      • Ana\n\nPara ir: #comparecer nome do evento',
     );
 
     await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T13:06:00Z', text: '#desistir churrasco' });
@@ -72,6 +72,53 @@ describe('agenda do grupo', () => {
     expect(w.wa.last()).toContain('Churrasco');
     const [st] = await w.sql`select status from events where title = 'Trilha da Pedra Grande'`;
     expect(st?.status).toBe('passado');
+  });
+});
+
+describe('detalhes e remoção de confirmados', () => {
+  it('#detalhar mostra e grava detalhes; admin tira quem confirmou e não vai', async () => {
+    w = await world({ challenge: { status: 'encerrado' } });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:00:00Z', text: '#agendar Churrasco | 20/11 19h | Casa do Erick' });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:01:00Z', text: '#agendar Trilha | 21/11 7h' });
+
+    await w.send({ phone: ANA, at: '2026-11-09T12:02:00Z', text: '#detalhar churrasco' });
+    expect(w.wa.last()).toContain('ainda não tem detalhes');
+
+    // só admin/organizador grava
+    await w.send({ phone: ANA, at: '2026-11-09T12:03:00Z', text: '#detalhar churrasco | leve carne' });
+    expect(w.wa.last()).toContain('Só os admins ou quem organiza');
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:04:00Z', text: '#Detalhar Churrasco\nCada um leva sua bebida.\nPix da carne: R$ 30' });
+    expect(w.wa.last()).toBe('📝 Detalhes de *Churrasco* salvos. Para ver: #detalhar Churrasco');
+
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T13:00:00Z', text: '#comparecer churrasco' });
+    await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T13:01:00Z', text: '#comparecer churrasco' });
+    await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T13:02:00Z', text: '#comparecer trilha' });
+    await w.send({ phone: NAO_INSCRITO, name: 'Carla', at: '2026-11-09T13:03:00Z', text: '#detalhar churrasco' });
+    expect(w.wa.last()).toBe(
+      '📅 *Churrasco*\n🗓️ sex, 20/11 às 19:00\n📍 Casa do Erick\n🙋 Organização: Felipe\n\n📝 *Detalhes*\nCada um leva sua bebida.\nPix da carne: R$ 30\n\n✅ Confirmados (2):\n   • Ana\n   • Bruno\n\nPara ir: #comparecer Churrasco',
+    );
+    await w.send({ phone: NAO_INSCRITO, at: '2026-11-09T13:04:00Z', text: '#agenda' });
+    expect(w.wa.last()).toContain('      • Bruno\n   ℹ️ Detalhes: #detalhar Churrasco\n\n2. *Trilha*');
+
+    // remover: só admin; pessoa em dois eventos pede qual; nome parcial funciona
+    await w.send({ phone: ANA, at: '2026-11-09T14:00:00Z', text: '#removerconfirmado Bruno | churrasco' });
+    expect(w.wa.last()).toContain('Só os admins ou quem organiza');
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:01:00Z', text: '#removerconfirmado bruno' });
+    expect(w.wa.last()).toContain('Bruno está em mais de um evento: Churrasco, Trilha');
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:02:00Z', text: '#removerconfirmado Bru | churrasco' });
+    expect(w.wa.last()).toBe('👋 Bruno saiu da lista de *Churrasco*. Agora são 1 confirmados.');
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:03:00Z', text: '#removerconfirmado Zé | churrasco' });
+    expect(w.wa.last()).toContain('Não achei Zé na lista de confirmados de *Churrasco*');
+
+    // respondendo à mensagem da pessoa
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:04:00Z', text: '#removerconfirmado churrasco', quoted: { id: 'X', participant: `${ANA}@s.whatsapp.net`, text: 'vou sim' } });
+    expect(w.wa.last()).toBe('👋 Ana saiu da lista de *Churrasco*. Agora são 0 confirmados.');
+    // marcando com @
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:05:00Z', text: `#removerconfirmado @${BRUNO}`, mentions: [`${BRUNO}@s.whatsapp.net`] });
+    expect(w.wa.last()).toBe('👋 Bruno saiu da lista de *Trilha*. Agora são 0 confirmados.');
+
+    await w.send({ phone: ADMIN, at: '2026-11-09T14:06:00Z', text: '#detalhar churrasco | apagar' });
+    expect(w.wa.last()).toContain('apagados');
   });
 });
 
