@@ -175,6 +175,53 @@ describe('vagas e lista de espera', () => {
   });
 });
 
+describe('agenda no grupo de avisos da comunidade', () => {
+  it('#comunidade mostra, admin liga, lembrete vai também para o grupo de avisos com detalhes', async () => {
+    w = await world({ challenge: { status: 'encerrado' } });
+    let info: any = null;
+    Object.assign(w.wa, { communityOf: async () => info });
+    w.runtime.invalidate();
+    const ctxOf = async () => w.runtime.context((await w.runtime.activeBots())[0]!);
+    const job = () => agenda.jobs!.find((j) => j.name === 'lembretes-agenda')!;
+
+    await w.send({ phone: ANA, at: '2026-11-09T12:00:00Z', text: '#comunidade' });
+    expect(w.wa.last()).toContain('*não faz parte* de uma Comunidade');
+    await w.send({ phone: ANA, at: '2026-11-09T12:01:00Z', text: '#ativarcomunidade' });
+    expect(w.wa.last()).toContain('Só');
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:02:00Z', text: '#ativarcomunidade' });
+    expect(w.wa.last()).toContain('Por isso não liguei');
+
+    info = { parentJid: 'com@g.us', name: 'Turma', groupName: 'Rolês', announceJid: 'avisos@g.us', botIsAdmin: true };
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:03:00Z', text: '#Ativar Comunidade' });
+    expect(w.wa.last()).toContain('comunidade *Turma*');
+    expect(w.wa.last()).toContain('Agenda no grupo de avisos *ligada*');
+
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T12:04:00Z', text: '#agendar Churrasco / 12/11 19h / Casa do Erick / 10 vagas' });
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:05:00Z', text: '#detalhar churrasco / Cada um leva sua bebida' });
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:06:00Z', text: '#comparecer churrasco' });
+    w.wa.clear();
+
+    w.now.value = new Date('2026-11-10T12:00:00Z');
+    await job().run(await ctxOf());
+    const toGroup = w.wa.sent.filter((m) => m.chat !== 'avisos@g.us');
+    const toAnnounce = w.wa.sent.filter((m) => m.chat === 'avisos@g.us');
+    expect(toGroup).toHaveLength(1);
+    expect(toAnnounce.map((m) => m.text)).toEqual([
+      '⏰ *Lembrete da agenda* - Rolês\n\n📌 *Churrasco* faltam *2 dias*! (qui, 12/11 às 19:00)\n   📍 Casa do Erick · 🙋 Felipe\n   🎟️ Vagas restantes: 9 de 10\n   ✅ Confirmados (1):\n      • Ana\n   📝 *Detalhes*\n   Cada um leva sua bebida\n\nPara confirmar presença, mande #comparecer nome do evento no grupo *Rolês*.',
+    ]);
+    await w.send({ phone: ANA, at: '2026-11-10T13:00:00Z', text: '#comunidade' });
+    expect(w.wa.last()).toContain('Último envio: 10/11/2026 ✅');
+
+    // desligado: só no grupo
+    await w.send({ phone: ADMIN, at: '2026-11-10T13:01:00Z', text: '#desativarcomunidade' });
+    w.wa.clear();
+    w.now.value = new Date('2026-11-11T12:00:00Z');
+    await job().run(await ctxOf());
+    expect(w.wa.sent.filter((m) => m.chat === 'avisos@g.us')).toHaveLength(0);
+    expect(w.wa.sent).toHaveLength(1);
+  });
+});
+
 describe('comandos para todos', () => {
   it('#motivação e ?alimento funcionam sem desafio e para quem não está inscrito', async () => {
     w = await world({ challenge: { status: 'encerrado' } });

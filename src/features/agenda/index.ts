@@ -1,7 +1,9 @@
 import type { BotContext, BotModule, InboundMessage } from '../../core/types.js';
 import { local } from '../../core/time.js';
 import { digits } from '../../core/phone.js';
-import { REMINDER_CRON, handleReminderCommand, reminderJob } from './lembretes.js';
+import { REMINDER_CRON, countdownHead, handleReminderCommand, reminderJob } from './lembretes.js';
+import { handleCommunityCommand, postToCommunity } from './comunidade.js';
+import type { CommunityInfo } from '../../core/types.js';
 import { capacityOf, eventPrompt, matchEvent, normalize, parseAgendaCommand, parseExplicit, type EventDraft } from './parse.js';
 
 interface EventRow {
@@ -386,12 +388,32 @@ async function removeAttendee(ctx: BotContext, msg: InboundMessage, person: stri
   await ctx.reply(`👋 ${hit.name} saiu da lista de *${hit.e.title}*. Agora são ${total} confirmados.${promotedText(promoted, hit.e.title)}`);
 }
 
+/** Lembrete para o grupo de avisos da comunidade: cada evento como na #agenda, mais os detalhes. Sem marcar ninguém. */
+export function communityText(soon: EventRow[], later: EventRow[], today: string, info: Pick<CommunityInfo, 'groupName'>): string {
+  const L = [`⏰ *Lembrete da agenda*${info.groupName ? ` - ${info.groupName}` : ''}`];
+  const item = (e: EventRow, head: string) => {
+    L.push('', head);
+    const extra = [e.place && `📍 ${e.place}`, e.organizer_name && `🙋 ${e.organizer_name}`].filter(Boolean).join(' · ');
+    if (extra) L.push(`   ${extra}`);
+    L.push(`   ${seatsLine(e)}`, ...peopleLines(e, '   '));
+    if (e.details) L.push('   📝 *Detalhes*', ...e.details.split('\n').map((l) => `   ${l}`));
+  };
+  for (const e of soon) item(e, `${countdownHead(e, today)} (${when(e)})`);
+  if (later.length) {
+    L.push('', soon.length ? '📅 *Mais para frente*' : '📅 *Próximos eventos*');
+    for (const e of later) item(e, `• *${e.title}* - ${when(e)}`);
+  }
+  L.push('', `Para confirmar presença, mande #comparecer nome do evento no grupo${info.groupName ? ` *${info.groupName}*` : ' do evento'}.`);
+  return L.join('\n');
+}
+
 /** Agenda de eventos do grupo. Função do núcleo: vale para todos os bots, a qualquer momento. */
 export const agenda: BotModule = {
   id: 'agenda',
   async handle(ctx, msg) {
     if (msg.type !== 'text') return false;
     if (await handleReminderCommand(ctx, msg)) return true;
+    if (await handleCommunityCommand(ctx, msg)) return true;
     const cmd = parseAgendaCommand(msg.text);
     if (!cmd) return false;
     switch (cmd.type) {
@@ -436,7 +458,8 @@ export const agenda: BotModule = {
       // Lembrete às 9h: semanal (segunda) e diário na semana do evento, marcando todo mundo.
       name: 'lembretes-agenda',
       cron: REMINDER_CRON,
-      run: (ctx) => reminderJob(ctx, upcoming, when),
+      run: (ctx) =>
+        reminderJob(ctx, upcoming, when, (c, soon, later, day) => postToCommunity(c, (info) => communityText(soon, later, day, info), day)),
     },
   ],
 };

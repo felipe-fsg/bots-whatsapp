@@ -33,6 +33,19 @@ function countdown(days: number): string {
   return `faltam *${days} dias*`;
 }
 
+/** Eventos do lembrete de hoje: os da semana (todo dia) e, na segunda, os mais para frente. */
+export function pickReminder<E extends ReminderEvent>(events: E[], today: string, isMonday: boolean): { soon: E[]; later: E[] } {
+  return {
+    soon: events.filter((e) => daysUntil(e.starts_on, today) <= DAILY_WINDOW),
+    later: isMonday ? events.filter((e) => daysUntil(e.starts_on, today) > DAILY_WINDOW) : [],
+  };
+}
+
+export function countdownHead(e: ReminderEvent, today: string): string {
+  const d = daysUntil(e.starts_on, today);
+  return `${d <= 0 ? '🔥' : '📌'} *${e.title}* ${countdown(d)}!`;
+}
+
 /** Texto do lembrete do dia, ou null se hoje não tem o que lembrar. */
 export function reminderText(
   events: ReminderEvent[],
@@ -40,8 +53,7 @@ export function reminderText(
   isMonday: boolean,
   when: (e: ReminderEvent) => string,
 ): string | null {
-  const soon = events.filter((e) => daysUntil(e.starts_on, today) <= DAILY_WINDOW);
-  const later = isMonday ? events.filter((e) => daysUntil(e.starts_on, today) > DAILY_WINDOW) : [];
+  const { soon, later } = pickReminder(events, today, isMonday);
   if (!soon.length && !later.length) return null;
 
   const L = ['⏰ *Lembrete da agenda*'];
@@ -64,20 +76,27 @@ export function reminderText(
 }
 
 /** Roda todo dia às 9h. Não manda duas vezes no mesmo dia (se o servidor reiniciar, por exemplo). */
-export async function reminderJob(
+export async function reminderJob<E extends ReminderEvent>(
   ctx: BotContext,
-  upcoming: (ctx: BotContext) => Promise<ReminderEvent[]>,
+  upcoming: (ctx: BotContext) => Promise<E[]>,
   when: (e: ReminderEvent) => string,
+  /** Depois do lembrete no grupo (ex.: repostar no grupo de avisos da comunidade). Erro aqui não atrapalha o lembrete. */
+  after?: (ctx: BotContext, soon: E[], later: E[], today: string) => Promise<void>,
 ): Promise<void> {
   const s = await settings(ctx);
   if (s.lembretes_agenda === false) return;
   const now = local(ctx.now(), ctx.timezone);
   const today = now.toISODate()!;
   if (s.lembretes_agenda_dia === today) return;
-  const text = reminderText(await upcoming(ctx), today, now.weekday === 1, when);
+  const events = await upcoming(ctx);
+  const text = reminderText(events, today, now.weekday === 1, when);
   if (!text) return;
   await setSetting(ctx, { lembretes_agenda_dia: today });
   await sendToAll(ctx, text);
+  if (after) {
+    const { soon, later } = pickReminder(events, today, now.weekday === 1);
+    await after(ctx, soon, later, today).catch((err) => ctx.log.warn({ err: String(err) }, 'falhou o passo extra do lembrete da agenda'));
+  }
 }
 
 const TOGGLE = /^[#!](des)?ativar\s*lembretes?\s*$/iu;
