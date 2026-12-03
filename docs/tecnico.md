@@ -13,6 +13,10 @@ Migrado dos fluxos do n8n "Bot dúvidas técnicas — Resposta" e "— Revisão"
 - Mensagens do próprio número do bot com `/duvida` ou comandos de revisão também são atendidas.
 - Funções do núcleo neste módulo: só agenda e `#resumo` (sem mascote).
 
+- `/ensinar texto` (só sêniores): grava uma solução nova direto na base, sem pergunta antes. Vira um card C já
+  revisado (status `ensinada`, ficha `C000NN`) e o bot responde com uma confirmação; respondendo a essa confirmação, os
+  sêniores podem usar `/corrigir`, `/acrescentar`, `/excluir` e `/restaurar` como em qualquer resposta.
+
 ## Chaves no .env
 
 `ANTHROPIC_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY` (e opcionais `QDRANT_COLLECTION`, `TECNICO_MODEL`,

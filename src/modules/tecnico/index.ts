@@ -9,6 +9,7 @@ export type ReviewCommand = 'correto' | 'corrigir' | 'excluir' | 'acrescentar' |
 export type TecnicoCommand =
   | { type: 'duvida'; question: string }
   | { type: 'review'; cmd: ReviewCommand; text: string }
+  | { type: 'ensinar'; text: string }
   | { type: 'ajuda' };
 
 const REVIEW: Record<string, ReviewCommand> = {
@@ -33,6 +34,7 @@ export function parseTecnico(raw: string): TecnicoCommand | null {
   if (!m) return null;
   const word = m[1]!.toLowerCase();
   if (word === 'ajuda' || word === 'comandos') return { type: 'ajuda' };
+  if (word === 'ensinar' || word === 'ensina') return { type: 'ensinar', text: txt.slice(m[0].length).trim() };
   const cmd = REVIEW[word];
   return cmd ? { type: 'review', cmd, text: txt.slice(m[0].length).trim() } : null;
 }
@@ -48,6 +50,7 @@ export function helpText(): string {
     '• ?pesquisa + o que procurar - pesquisa na internet. Ex.: ?pesquisa manual da 5008S',
     '',
     '🛡️ *Sêniores* (respondendo à mensagem do bot)',
+    '• /ensinar texto - grava uma solução nova na base, sem precisar de uma pergunta antes (ex.: /ensinar 4008S alarme de condutividade depois da desinfecção: trocar o sensor ...). Escreva o equipamento, o problema e a solução',
     '• /correto - confirma a resposta',
     '• /corrigir texto - corrige só o que está errado (ex.: /corrigir o item 2 está errado, a pressão certa é -0,81). O resto da resposta continua valendo',
     '• /acrescentar texto - completa a resposta',
@@ -60,7 +63,7 @@ export function helpText(): string {
   ].join('\n');
 }
 
-const REVIEWED_STATUS = ['revisada_correta', 'corrigida', 'acrescentada'];
+const REVIEWED_STATUS = ['revisada_correta', 'corrigida', 'acrescentada', 'ensinada'];
 
 async function answer(ctx: BotContext, deps: TecnicoDeps, msg: InboundMessage, question: string): Promise<void> {
   const name = msg.pushName || (await ctx.nameOf(msg.senderPhone)) || 'Técnico';
@@ -118,17 +121,17 @@ interface CardRow {
   sources: string;
   status: string;
   previous_status: string | null;
+  ensinada: boolean;
   correction: string | null;
   addition: string | null;
 }
 
 async function review(ctx: BotContext, deps: TecnicoDeps, msg: InboundMessage, cmd: ReviewCommand, text: string): Promise<void> {
-  const admins = await ctx.sql<{ phone: string; name: string | null }[]>`select phone, name from bot_admins where bot_id = ${ctx.bot.id}`;
-  const senior = admins.find((a) => msg.senderPhone && samePhone(a.phone, msg.senderPhone));
+  const senior = await findSenior(ctx, msg);
   if (!senior) return ctx.reply('⚠️ Só sêniores cadastrados podem revisar respostas do bot.');
   if (!msg.quoted?.messageId) return ctx.reply('⚠️ Para revisar, use o comando *respondendo* (citando) a mensagem do bot.');
   const [card] = await ctx.sql<CardRow[]>`
-    select id, question, answer, sources, status, previous_status, correction, addition
+    select id, question, answer, sources, status, previous_status, ensinada, correction, addition
     from tecnico_cards where bot_id = ${ctx.bot.id} and bot_msg_id = ${msg.quoted.messageId}`;
   if (!card) {
     return ctx.reply('⚠️ Não encontrei o card dessa mensagem. Use o comando respondendo a uma resposta do bot (as que têm o rodapé de revisão).');
@@ -142,7 +145,8 @@ async function review(ctx: BotContext, deps: TecnicoDeps, msg: InboundMessage, c
   const now = ctx.now();
   const today = local(now, ctx.timezone).toFormat('dd/MM/yyyy');
   const docId = 'C' + String(card.id).padStart(5, '0');
-  const q = 'PERGUNTA DO TÉCNICO: ' + (card.question || '') + '\n\n';
+  const q = card.question ? 'PERGUNTA DO TÉCNICO: ' + card.question + '\n\n' : '';
+  const original = card.ensinada ? 'SOLUÇÃO ENSINADA ANTES POR SÊNIOR' : 'RESPOSTA AUTOMÁTICA';
   const meta = (situacao: string) => ({
     id: docId,
     tipo: 'card_revisado',
@@ -174,7 +178,7 @@ async function review(ctx: BotContext, deps: TecnicoDeps, msg: InboundMessage, c
     try {
       await deps.kb.insert(
         q +
-          `ATENÇÃO: o sênior ${who} marcou em ${today} como ERRADA a resposta automática a esta pergunta (baseada nas fichas ${card.sources || 'nenhuma'}). Não repita essa orientação; peça para o técnico acionar um sênior.`,
+          `ATENÇÃO: o sênior ${who} marcou em ${today} como ERRADA a resposta automática a esta pergunta (${card.ensinada ? 'solução ensinada por sênior' : `baseada nas fichas ${card.sources || 'nenhuma'}`}). Não repita essa orientação; peça para o técnico acionar um sênior.`,
         meta('descartada'),
       );
     } catch (err) {
@@ -203,7 +207,7 @@ async function review(ctx: BotContext, deps: TecnicoDeps, msg: InboundMessage, c
     // O sênior escreve só o que está errado; o resto da resposta continua valendo.
     doc =
       q +
-      `RESPOSTA AUTOMÁTICA REVISADA PELO SÊNIOR ${who} em ${today}:\n${card.answer}\n\n` +
+      `${original} REVISADA PELO SÊNIOR ${who} em ${today}:\n${card.answer}\n\n` +
       `CORREÇÃO DO SÊNIOR (vale mais que a resposta acima; o que ela contradiz está ERRADO e não deve ser repetido; o resto continua valendo):\n${text}`;
     confirm = `✅ *Correção registrada* por ${who} em ${today}:\n${text}`;
   } else {
@@ -221,6 +225,55 @@ async function review(ctx: BotContext, deps: TecnicoDeps, msg: InboundMessage, c
   await ctx.sql`update tecnico_cards set status = ${status}, reviewed_by = ${fullName}, reviewed_at = ${now},
     correction = ${correction}, addition = ${addition} where id = ${card.id}`;
   await ctx.reply(confirm);
+}
+
+async function findSenior(ctx: BotContext, msg: InboundMessage) {
+  const admins = await ctx.sql<{ phone: string; name: string | null }[]>`select phone, name from bot_admins where bot_id = ${ctx.bot.id}`;
+  return admins.find((a) => msg.senderPhone && samePhone(a.phone, msg.senderPhone));
+}
+
+/** /ensinar: o sênior grava uma solução nova direto na base (vira um card C já revisado). */
+async function teach(ctx: BotContext, deps: TecnicoDeps, msg: InboundMessage, text: string): Promise<void> {
+  const senior = await findSenior(ctx, msg);
+  if (!senior) return ctx.reply('⚠️ Só sêniores cadastrados podem ensinar soluções ao bot.');
+  if (text.length < 15) {
+    return ctx.reply('⚠️ Escreva a solução depois do comando: equipamento, problema e o que resolve. Ex.: /ensinar 4008S alarme de condutividade depois da desinfecção: trocar o sensor ...');
+  }
+  const who = shortName(senior.name || msg.pushName || senior.phone);
+  const fullName = senior.name || who;
+  const now = ctx.now();
+  const today = local(now, ctx.timezone).toFormat('dd/MM/yyyy');
+  // O card nasce invisível (nao_revisada sem ficha); só vale depois que a ficha foi gravada.
+  const [card] = await ctx.sql<{ id: number }[]>`
+    insert into tecnico_cards (bot_id, question_msg_id, asked_by_name, asked_by_phone, question, answer, sources, ensinada)
+    values (${ctx.bot.id}, ${msg.id}, ${fullName}, ${msg.senderPhone || null}, '', ${text}, '', true) returning id`;
+  const docId = 'C' + String(card!.id).padStart(5, '0');
+  try {
+    await deps.kb.insert(`SOLUÇÃO ENSINADA PELO SÊNIOR ${who} em ${today}:\n${text}`, {
+      id: docId,
+      tipo: 'card_revisado',
+      situacao: 'confirmada',
+      confianca: 'alta',
+      status_revisao: 'revisada',
+      revisado_por: who,
+      data_revisao: today,
+      revisao_em: now.toISOString(),
+      quem_orientou: who,
+      data: today,
+      alerta_seguranca: '',
+      depende_de_midia: 'false',
+    });
+  } catch (err) {
+    ctx.log.error({ err: String(err) }, 'falha ao gravar /ensinar na base');
+    await ctx.sql`delete from tecnico_cards where id = ${card!.id}`;
+    return ctx.reply('⚠️ Não consegui gravar a solução agora (falha no sistema). Nada foi alterado. Tente de novo em alguns minutos.');
+  }
+  await ctx.sql`update tecnico_cards set status = 'ensinada', reviewed_by = ${fullName}, reviewed_at = ${now} where id = ${card!.id}`;
+  const botMsgId = await ctx.replyWithId(
+    `📚 *Solução gravada na base* por ${who} em ${today} (ficha ${docId}). Ela passa a valer para dúvidas parecidas.\n\n` +
+      `_Sêniores: para mudar, respondam a esta mensagem com /corrigir, /acrescentar ou /excluir._`,
+  );
+  if (botMsgId) await ctx.sql`update tecnico_cards set bot_msg_id = ${botMsgId} where id = ${card!.id}`;
 }
 
 /** Lê as chaves do .env na primeira dúvida (o servidor sobe mesmo sem elas). */
@@ -253,6 +306,7 @@ export function createTecnico(given?: TecnicoDeps): BotModule {
       if (!cmd) return;
       if (cmd.type === 'ajuda') return ctx.reply(helpText());
       if (cmd.type === 'duvida') return answer(ctx, get(), msg, cmd.question);
+      if (cmd.type === 'ensinar') return msg.type === 'text' ? teach(ctx, get(), msg, cmd.text) : undefined;
       if (msg.type === 'text') return review(ctx, get(), msg, cmd.cmd, cmd.text);
     },
   };
