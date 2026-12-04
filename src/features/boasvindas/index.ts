@@ -150,17 +150,17 @@ async function command(ctx: BotContext, msg: InboundMessage, arg: string): Promi
         '',
         welcomeText(cfg.text, '(nome da pessoa)'),
         '',
-        '🛡️ Para trocar: #boasvindas e o texto novo (use {nome} onde vai a marcação da pessoa). #boasvindas padrão volta ao original. #boasvindas desligar / ligar.',
+        '🛡️ Para trocar: #boasvindas e o texto novo (use {nome} onde vai a marcação da pessoa). #boasvindas padrão volta ao original. #desativarboasvindas / #ativarboasvindas desliga ou liga.',
       ].join('\n'),
     );
     return;
   }
   if (word === 'desligar') {
     await save(ctx, { boas_vindas: false });
-    await ctx.reply('🔕 Boas-vindas desligadas. Para voltar: #boasvindas ligar');
+    await ctx.reply('🔕 Boas-vindas desligadas: quem entrar no grupo não recebe mais a mensagem. Para voltar: #ativarboasvindas');
   } else if (word === 'ligar') {
     await save(ctx, { boas_vindas: true });
-    await ctx.reply('👋 Boas-vindas ligadas.');
+    await ctx.reply('👋 Boas-vindas ligadas: quem entrar no grupo recebe a mensagem. Para desligar: #desativarboasvindas');
   } else if (/^padr[aã]o$/.test(word)) {
     await save(ctx, { boas_vindas_texto: null });
     await ctx.reply('👋 Voltamos à mensagem de boas-vindas original. Mande #boasvindas para ver.');
@@ -180,6 +180,12 @@ export const boasvindas: BotModule = {
       return true;
     }
     if (msg.type !== 'text') return false;
+    // #ativarboasvindas / #desativarboasvindas (também "#ativar boas vindas", "#ligarboasvindas"...).
+    const toggle = /^[#!](ativar|desativar|ligar|desligar) ?boas[-\s]?vindas(?![\p{L}\p{N}])/iu.exec(msg.text.trim());
+    if (toggle) {
+      await command(ctx, msg, /^(ativar|ligar)$/i.test(toggle[1]!) ? 'ligar' : 'desligar');
+      return true;
+    }
     const m = /^[#!]boas[-\s]?vindas(?![\p{L}\p{N}])[\s:]*([\s\S]*)$/iu.exec(msg.text.trim());
     if (!m) return false;
     await command(ctx, msg, m[1] ?? '');

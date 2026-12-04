@@ -74,6 +74,32 @@ describe('boas-vindas', () => {
     expect(w.wa.last()).toBe(DEFAULT_WELCOME.replace('{nome}', '+55 11 93333-4444'));
   });
 
+  it('#desativarboasvindas e #ativarboasvindas desligam e ligam (só admins), sem mandar atrasado ao religar', async () => {
+    const at = '2026-11-09T12:00:00Z';
+    await w.send({ phone: '5511911111111', at, text: '#desativarboasvindas' });
+    expect(w.wa.last()).toContain('Só os admins');
+
+    await w.send({ phone: '5511900000001', at, text: '#DesativarBoasVindas' });
+    expect(w.wa.last()).toContain('Boas-vindas desligadas');
+    const bot = (await w.runtime.activeBots())[0]!;
+    const ctx = w.runtime.context(bot);
+    w.wa.members = [{ jid: '1@lid', lid: '1@lid', phone: '5511911111111' }];
+    await checkMembers(ctx);
+    w.wa.members.push({ jid: '2@lid', lid: '2@lid', phone: '5511922223333' });
+    w.wa.clear();
+    await checkMembers(ctx);
+    expect(w.wa.sent).toHaveLength(0);
+
+    await w.send({ phone: '5511900000001', at, text: '#ativar boas vindas' });
+    expect(w.wa.last()).toContain('Boas-vindas ligadas');
+    w.wa.clear();
+    await checkMembers(ctx); // quem entrou com elas desligadas não recebe depois
+    expect(w.wa.sent).toHaveLength(0);
+    w.wa.members.push({ jid: '3@lid', lid: '3@lid', phone: '5511933334444' });
+    await checkMembers(ctx);
+    expect(w.wa.last()).toContain('+55 11 93333-4444');
+  });
+
   it('confere a lista de membros: na primeira vez só anota, depois dá boas-vindas a quem é novo', async () => {
     await w.runtime.activeBots();
     const bot = (await w.runtime.activeBots())[0]!;
