@@ -169,6 +169,45 @@ async function aniversariantes(ctx: BotContext): Promise<void> {
   await ctx.reply([`🎂 *Aniversariantes de ${mes}*`, '', ...lines, '', 'Registre o seu com #nascimento 15/03'].join('\n'));
 }
 
+// ---------- #aniversarios (lista completa) ----------
+
+/** Dias até o próximo aniversário (0 = hoje). 29/02 conta como 28/02 em ano que não é bissexto. */
+export function diasAte(today: DateTime, day: number, month: number): number {
+  const start = today.startOf('day');
+  const at = (year: number) => {
+    const d = month === 2 && day === 29 && !DateTime.local(year, 1, 1).isInLeapYear ? 28 : day;
+    return DateTime.fromObject({ year, month, day: d }, { zone: today.zone });
+  };
+  let next = at(start.year);
+  if (next < start) next = at(start.year + 1);
+  return Math.round(next.diff(start, 'days').days);
+}
+
+const NOMES_MES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+
+/** Todos os aniversários registrados, a partir do próximo, separados por mês. Nunca mostra o ano. */
+async function aniversarios(ctx: BotContext): Promise<void> {
+  const today = local(ctx.now(), ctx.timezone);
+  const rows = await ctx.sql<{ phone: string; day: number; month: number }[]>`
+    select phone, day, month from birthdays where bot_id = ${ctx.bot.id}`;
+  if (!rows.length) return ctx.reply('🎂 Ninguém registrou aniversário ainda. Registre o seu com #nascimento 15/03');
+  const list = rows
+    .map((r) => ({ ...r, falta: diasAte(today, r.day, r.month) }))
+    .sort((a, b) => a.falta - b.falta || a.phone.localeCompare(b.phone));
+  const lines: string[] = [`🎂 *Aniversários do grupo* (${rows.length})`];
+  let mes = 0;
+  for (const r of list) {
+    if (r.month !== mes) {
+      mes = r.month;
+      lines.push('', `*${NOMES_MES[mes - 1]}*`);
+    }
+    const quando = r.falta === 0 ? ' 🎉 hoje!' : r.falta === 1 ? ' (amanhã)' : r.falta <= 30 ? ` (em ${r.falta} dias)` : '';
+    lines.push(`• ${dm({ ...r, year: null })} - ${(await ctx.nameOf(r.phone)) || '(sem nome)'}${quando}`);
+  }
+  lines.push('', 'Registre o seu com #nascimento 15/03');
+  await ctx.reply(lines.join('\n'));
+}
+
 // ---------- Parabéns automático ----------
 
 export function parabensPrompt(names: string[], hour: number): string {
@@ -298,6 +337,7 @@ async function horoscopo(ctx: BotContext, msg: InboundMessage, arg: string): Pro
 
 /**
  * #nascimento registra o aniversário (dia/mês, ano opcional), #aniversariantes lista os do mês,
+ * #aniversarios lista todos (a partir do próximo),
  * #horoscopo lê o signo, e todo dia às 9h o mascote dá os parabéns. Só grupos sociais.
  */
 export const aniversario: BotModule = {
@@ -309,6 +349,7 @@ export const aniversario: BotModule = {
     const arg = (m: RegExpExecArray) => m[1]!.replace(/\s+/g, ' ').trim();
     let m = /^[#!](?:nascimento|aniversario)(?![\p{L}\p{N}])\s*([\s\S]*)$/u.exec(t);
     if (m) return nascimento(ctx, msg, arg(m)).then(() => true);
+    if (/^[#!](?:aniversarios|listaaniversarios|aniversariantes\s+todos)(?![\p{L}\p{N}])/u.test(t)) return aniversarios(ctx).then(() => true);
     if (/^[#!]aniversariantes(?![\p{L}\p{N}])/u.test(t)) return aniversariantes(ctx).then(() => true);
     m = /^[#!](?:horoscopo|signo)(?![\p{L}\p{N}])\s*([\s\S]*)$/u.exec(t);
     if (m) return horoscopo(ctx, msg, arg(m)).then(() => true);
