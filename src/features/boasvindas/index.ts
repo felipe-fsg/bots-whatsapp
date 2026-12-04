@@ -1,5 +1,7 @@
 import type { BotContext, BotModule, InboundMessage } from '../../core/types.js';
 import { digits } from '../../core/phone.js';
+import { realPhones } from '../../core/members.js';
+import { purgeDeparted, trackDepartures } from './saidas.js';
 
 /** Mensagem padrão de boas-vindas. {nome} vira o nome de quem entrou. */
 export const DEFAULT_WELCOME = `👋 Seja bem-vindo(a)!
@@ -126,7 +128,17 @@ export async function checkMembers(ctx: BotContext): Promise<void> {
     }
   }
   // Quem saiu é esquecido; se voltar, ganha boas-vindas de novo.
-  await ctx.sql`delete from group_members where bot_id = ${ctx.bot.id} and not (member_key = any(${keys}::text[]))`;
+  const gone = await ctx.sql<{ member_key: string }[]>`
+    delete from group_members where bot_id = ${ctx.bot.id} and not (member_key = any(${keys}::text[])) returning member_key`;
+  // LGPD: quem saiu tem os dados pessoais deste grupo apagados depois de 48 h (se não voltar antes).
+  try {
+    const known = (await ctx.sql<{ n: number }[]>`select count(*)::int as n from group_members where bot_id = ${ctx.bot.id}`)[0]!.n + gone.length;
+    const ids = members.flatMap((m) => [m.lid, m.jid].filter((x): x is string => !!x));
+    await trackDepartures(ctx, gone.map((g) => g.member_key), known, ids, [...members.map((m) => digits(m.phone)), ...(await realPhones(ctx, members))]);
+    await purgeDeparted(ctx);
+  } catch (err) {
+    ctx.log.warn({ err: String(err) }, 'saídas: falhou ao anotar ou apagar dados de quem saiu');
+  }
   await ctx.sql`update group_members set seen_at = now() where bot_id = ${ctx.bot.id}`;
 
   const cfg = await load(ctx);
