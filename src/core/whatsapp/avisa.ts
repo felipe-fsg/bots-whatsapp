@@ -168,7 +168,10 @@ export class AvisaClient implements WhatsAppProvider {
     const groups = await this.groups();
     const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     const parentOf = (g: any) => str(g?.LinkedParentJID) ?? str(g?.GroupLinkedParent?.LinkedParentJID) ?? str(g?.linkedParentJid) ?? str(g?.linkedParent);
+    // Lista vazia = a AvisaAPI falhou (ela responde {code: 500, data: []}); não dá para dizer que não é comunidade.
+    if (!groups.length) throw new Error('a AvisaAPI não devolveu a lista de grupos (erro do lado dela)');
     const group = groups.find((g) => g.JID === chatJid);
+    if (!group) throw new Error('este grupo não aparece na lista de grupos da AvisaAPI');
     const parentJid = parentOf(group);
     if (!parentJid) return null;
     const isDefault = (g: any) => g?.IsDefaultSubGroup === true || g?.GroupIsDefaultSub?.IsDefaultSubGroup === true || g?.isDefaultSubGroup === true;

@@ -61,7 +61,8 @@ export async function handleCommunityCommand(ctx: BotContext, msg: InboundMessag
     info = await community(ctx);
   } catch (err) {
     ctx.log.warn({ err: String(err) }, 'falhou a consulta da comunidade');
-    await ctx.reply('🤔 Não consegui consultar o WhatsApp agora. Tente de novo em alguns minutos.');
+    const why = String((err as Error)?.message ?? err).slice(0, 200);
+    await ctx.reply(`🤔 Não consegui ver se o grupo é de uma comunidade: ${why}. Tente de novo em alguns minutos.`);
     return true;
   }
   const s = await settings(ctx);
