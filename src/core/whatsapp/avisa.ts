@@ -7,21 +7,45 @@ export class AvisaClient implements WhatsAppProvider {
     private readonly baseUrl: string,
     private readonly token: string,
     private readonly fetchFn: typeof fetch = fetch,
+    /** Esperas entre as tentativas (ms). Nos testes, [0, 0]. */
+    private readonly retryWaits: number[] = [2_000, 5_000],
   ) {}
 
+  /**
+   * Chama a AvisaAPI. Se a conexão cair ou a AvisaAPI responder 429/5xx, tenta
+   * de novo mais 2 vezes (2 s e 5 s depois). Não repete quando estoura o tempo
+   * limite, porque a mensagem pode ter saído e iria duplicada.
+   */
   private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
-    const res = await this.fetchFn(`${this.baseUrl.replace(/\/$/, '')}${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      signal: AbortSignal.timeout(60_000),
-    });
-    const text = await res.text();
-    if (!res.ok) throw new Error(`AvisaAPI ${method} ${path} respondeu ${res.status}: ${text.slice(0, 300)}`);
-    try {
-      return JSON.parse(text);
-    } catch {
-      return text;
+    const waits = this.retryWaits;
+    for (let attempt = 0; ; attempt++) {
+      let res: Response;
+      try {
+        res = await this.fetchFn(`${this.baseUrl.replace(/\/$/, '')}${path}`, {
+          method,
+          headers: { Authorization: `Bearer ${this.token}`, 'Content-Type': 'application/json' },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          signal: AbortSignal.timeout(60_000),
+        });
+      } catch (err) {
+        const name = (err as Error)?.name;
+        if (name === 'TimeoutError' || name === 'AbortError' || attempt >= waits.length) throw err;
+        await sleep(waits[attempt]!);
+        continue;
+      }
+      const text = await res.text();
+      if (!res.ok) {
+        if ((res.status === 429 || res.status >= 500) && attempt < waits.length) {
+          await sleep(waits[attempt]!);
+          continue;
+        }
+        throw new Error(`AvisaAPI ${method} ${path} respondeu ${res.status}: ${text.slice(0, 300)}`);
+      }
+      try {
+        return JSON.parse(text);
+      } catch {
+        return text;
+      }
     }
   }
 
@@ -196,4 +220,8 @@ export class AvisaClient implements WhatsAppProvider {
       ...(String(p.DisplayName ?? p.PushName ?? p.Name ?? '').trim() ? { name: String(p.DisplayName ?? p.PushName ?? p.Name).trim() } : {}),
     }));
   }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
 }

@@ -4,17 +4,43 @@ import { digits } from '../phone.js';
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Json = any;
 
-/** Tira as "cascas" que o WhatsApp põe em volta da mensagem (temporária, visualização única...). */
+/** Cascas conhecidas: a mensagem de verdade fica em <casca>.message. */
+const WRAPPERS = [
+  'ephemeralMessage', // mensagens temporárias
+  'viewOnceMessage', // visualização única
+  'viewOnceMessageV2',
+  'viewOnceMessageV2Extension',
+  'documentWithCaptionMessage',
+  'editedMessage',
+  'associatedChildMessage', // fotos de um álbum (várias fotos de uma vez) e versão HD
+  'groupMentionedMessage',
+  'botInvokeMessage',
+  'deviceSentMessage', // enviada de outro aparelho do mesmo número
+  'lottieStickerMessage',
+  'statusMentionMessage',
+];
+
+/**
+ * Tira as "cascas" que o WhatsApp põe em volta da mensagem (temporária,
+ * visualização única, foto de álbum...). Se aparecer uma casca nova que a
+ * gente ainda não conhece, mas com o mesmo formato (um único campo com
+ * .message dentro), ela também é aberta.
+ */
 function unwrap(message: Json): Json {
   let m = message ?? {};
-  for (let i = 0; i < 4; i++) {
-    const inner =
-      m.ephemeralMessage?.message ??
-      m.viewOnceMessage?.message ??
-      m.viewOnceMessageV2?.message ??
-      m.viewOnceMessageV2Extension?.message ??
-      m.documentWithCaptionMessage?.message ??
-      m.editedMessage?.message;
+  for (let i = 0; i < 5; i++) {
+    let inner: Json = null;
+    for (const w of WRAPPERS) {
+      if (m[w]?.message) {
+        inner = m[w].message;
+        break;
+      }
+    }
+    if (!inner) {
+      const keys = Object.keys(m).filter((k) => k !== 'messageContextInfo');
+      const only = keys.length === 1 ? m[keys[0]!] : null;
+      if (only && typeof only === 'object' && only.message && typeof only.message === 'object') inner = only.message;
+    }
     if (!inner) break;
     m = inner;
   }

@@ -64,6 +64,14 @@ if ! grep -q '^GITHUB_ISSUES_TOKEN=' .env; then
   fi
 fi
 
+# A atualização recria o contêiner e o Docker apaga os logs antigos: guarda uma cópia antes.
+if docker compose ps -q app 2>/dev/null | grep -q .; then
+  mkdir -p logs
+  docker compose logs --no-color --timestamps app > "logs/app-$(date +%Y%m%d-%H%M%S).log" 2>&1 || true
+  ls -1t logs/app-*.log 2>/dev/null | tail -n +15 | xargs -r rm -f   # fica com as 14 últimas
+  echo "==> Logs anteriores guardados em $(pwd)/logs"
+fi
+
 echo "==> Subindo os serviços (a primeira vez leva alguns minutos)"
 docker compose up -d --build
 

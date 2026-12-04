@@ -66,6 +66,19 @@ describe('evento do whatsmeow', () => {
     expect(msg).toMatchObject({ id: 'A1', type: 'image', text: '#treino', senderPhone: '5511911111111', senderLid: '123@lid', image: { sha256: 'abc' }, quoted: { messageId: 'Q1', participant: '999@lid', text: 'Ana Souza' } });
   });
 
+  it('abre foto de álbum, foto HD e cascas novas com o mesmo formato', () => {
+    const info = { ID: 'B1', Chat: 'x@g.us', Sender: '5511911111111@s.whatsapp.net', Timestamp: '2026-11-09T10:00:00Z' };
+    const foto = { imageMessage: { caption: '#treino', fileSHA256: 'abc', mimetype: 'image/jpeg' } };
+    const casos = [
+      { associatedChildMessage: { message: foto } },
+      { ephemeralMessage: { message: { associatedChildMessage: { message: foto } } } },
+      { cascaQueAindaNaoExiste: { message: foto }, messageContextInfo: {} },
+    ];
+    for (const Message of casos) {
+      expect(parseWhatsmeowEvent({ event: { Info: info, Message } })).toMatchObject({ type: 'image', text: '#treino', image: { sha256: 'abc' } });
+    }
+  });
+
   it('ignora eventos que não são mensagem', () => {
     expect(parseWhatsmeowEvent({ event: { type: 'presence' } })).toBeNull();
   });
