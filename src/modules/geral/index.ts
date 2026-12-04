@@ -39,6 +39,7 @@ export function helpText(mascot: string): string {
     '• #comunidade - mostra se o grupo é de uma Comunidade do WhatsApp; #ativarcomunidade / #desativarcomunidade postam os lembretes da agenda, com os detalhes, também no grupo de avisos (o bot precisa ser admin da comunidade)',
     '• #mascote Nome do personagem - troca o mascote (#mascote padrão volta ao original)',
     '• #boasvindas - mostra ou troca a mensagem para quem entra no grupo',
+    '• #ativarboasvindas / #desativarboasvindas - liga ou desliga a mensagem automática para quem entra no grupo',
     '• #promover @pessoa / #demover @pessoa - dá ou tira a função de admin do bot (#admins lista)',
     '• #suporte + o problema ou a melhoria - manda o pedido para a equipe do bot resolver',
     '• #ban - respondendo à mensagem de alguém, tira a pessoa do grupo',
