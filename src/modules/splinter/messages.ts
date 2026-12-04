@@ -200,7 +200,7 @@ export function helpText(): string {
     '• #datealeatorio - sorteia um casal do grupo para um date (de brincadeira)',
     '• #shippar - o mascote lê a conversa dos últimos dias e aponta os 3 casais com mais química (não repete casal por 50 rodadas)',
     '• #orientação + a sua - opcional, para o #datealeatorio e o #shippar acertarem quem combina. Ex.: #orientação mulher bi (#orientação remover apaga)',
-    '• #nascimento + data - registra seu aniversário para ganhar parabéns no dia (ano opcional). Ex.: #nascimento 15/03 (#aniversariantes mostra os do mês)',
+    '• #nascimento + data - registra seu aniversário para ganhar parabéns no dia (ano opcional). Ex.: #nascimento 15/03 (#aniversariantes mostra os do mês, #aniversarios mostra todos)',
     '• #horoscopo - o horóscopo do dia do seu signo (1 por dia). Ou de outro signo: #horoscopo leão',
     '',
     '🏋️ *Desafio fitness*',

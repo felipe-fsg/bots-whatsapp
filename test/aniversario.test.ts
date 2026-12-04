@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { DateTime } from 'luxon';
 import { world, type World } from './helpers.js';
-import { parabensJob, parseNascimento, signoDe, signoPorNome } from '../src/features/aniversario/index.js';
+import { diasAte, parabensJob, parseNascimento, signoDe, signoPorNome } from '../src/features/aniversario/index.js';
 
 const ANA = '5511911111111';
 const BRUNO = '5511922222222';
@@ -103,6 +104,42 @@ describe('#nascimento', () => {
     expect(out).toContain('25/11 - Bruno');
     expect(out).not.toContain('Felipe');
     expect(out).not.toContain('1990');
+  });
+
+  it('#aniversarios lista todos a partir do próximo, sem o ano', async () => {
+    w = await world();
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:00:00Z', text: '#nascimento 09/11/1990' });
+    await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T12:00:00Z', text: '#nascimento 05/11' });
+    await w.send({ phone: FELIPE, name: 'Felipe', at: '2026-11-09T12:00:00Z', text: '#nascimento 10/11' });
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:00:00Z', text: '#Aniversários' });
+    const out = w.wa.last();
+    expect(out).toContain('(3)');
+    expect(out).not.toContain('1990');
+    const ana = out.indexOf('09/11 - Ana 🎉 hoje!');
+    const felipe = out.indexOf('10/11 - Felipe (amanhã)');
+    const bruno = out.indexOf('05/11 - Bruno');
+    expect(ana).toBeGreaterThan(-1);
+    expect(felipe).toBeGreaterThan(ana);
+    expect(bruno).toBeGreaterThan(felipe); // o de 05/11 já passou: vai para o fim
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:00:00Z', text: '#aniversariantes todos' });
+    expect(w.wa.last()).toBe(out);
+  });
+
+  it('#aniversarios sem ninguém registrado', async () => {
+    w = await world();
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T12:00:00Z', text: '#aniversarios' });
+    expect(w.wa.last()).toContain('Ninguém registrou');
+  });
+});
+
+describe('diasAte', () => {
+  const d = (iso: string) => DateTime.fromISO(iso, { zone: 'America/Sao_Paulo' });
+  it('conta até o próximo, virando o ano e tratando 29/02', () => {
+    expect(diasAte(d('2026-11-09T10:00'), 9, 11)).toBe(0);
+    expect(diasAte(d('2026-11-09T10:00'), 10, 11)).toBe(1);
+    expect(diasAte(d('2026-12-31T10:00'), 1, 1)).toBe(1);
+    expect(diasAte(d('2026-11-09T10:00'), 8, 11)).toBe(364);
+    expect(diasAte(d('2027-02-27T10:00'), 29, 2)).toBe(1);
   });
 });
 
