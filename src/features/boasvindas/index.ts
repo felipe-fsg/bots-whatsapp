@@ -173,7 +173,7 @@ async function command(ctx: BotContext, msg: InboundMessage, arg: string): Promi
 /** Boas-vindas: quando alguém entra no grupo, pede a apresentação. Função do núcleo. */
 export const boasvindas: BotModule = {
   id: 'boasvindas',
-  jobs: [{ name: 'membros-novos', cron: '*/2 * * * *', run: checkMembers }],
+  jobs: [{ name: 'membros-novos', cron: '*/5 * * * *', run: checkMembers }],
   async handle(ctx, msg) {
     if (msg.type === 'join') {
       await greet(ctx, msg);

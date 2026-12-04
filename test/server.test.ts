@@ -125,3 +125,42 @@ describe('AvisaClient.communityOf', () => {
     expect(await c.communityOf('solto@g.us')).toBeNull();
   });
 });
+
+describe('AvisaClient lista de grupos', () => {
+  it('guarda a lista e não consulta de novo a cada grupo', async () => {
+    let n = 0;
+    const fake = (async () => {
+      n++;
+      return new Response(JSON.stringify({ data: { Groups: [{ JID: '1@g.us', Participants: [{ JID: '5511999999999@s.whatsapp.net' }] }, { JID: '2@g.us' }] } }));
+    }) as unknown as typeof fetch;
+    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake);
+    await Promise.all([c.listGroupMembers('1@g.us'), c.listGroupMembers('2@g.us')]);
+    expect(await c.listGroupMembers('1@g.us')).toHaveLength(1);
+    expect(n).toBe(1);
+  });
+
+  it('depois de um 429 do WhatsApp, para de consultar e usa a última lista', async () => {
+    let n = 0;
+    let fail = false;
+    const fake = (async () => {
+      n++;
+      if (fail) return new Response(JSON.stringify({ code: 500, error: 'info query returned status 429: rate-overlimit' }), { status: 500 });
+      return new Response(JSON.stringify({ data: { Groups: [{ JID: '1@g.us', Participants: [{ JID: '5511999999999@s.whatsapp.net' }] }] } }));
+    }) as unknown as typeof fetch;
+    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake);
+    let t = 0;
+    (c as any).now = () => t;
+    await c.listGroupMembers('1@g.us');
+    fail = true;
+    t = AvisaClient.GROUPS_TTL_MS + 1;
+    expect(await c.listGroupMembers('1@g.us')).toHaveLength(1); // falhou, usou a guardada
+    expect(n).toBe(2);
+    t += 60_000;
+    await c.listGroupMembers('1@g.us');
+    expect(n).toBe(2); // em pausa: nem tentou
+    t += AvisaClient.GROUPS_COOLDOWN_MS;
+    fail = false;
+    await c.listGroupMembers('1@g.us');
+    expect(n).toBe(3);
+  });
+});
