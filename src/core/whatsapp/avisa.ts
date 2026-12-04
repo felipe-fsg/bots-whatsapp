@@ -61,6 +61,7 @@ export class AvisaClient implements WhatsAppProvider {
     if (r?.status === false || r?.success === false || r?.data?.success === false || code >= 400) {
       throw new Error(`AvisaAPI não removeu: ${JSON.stringify(r).slice(0, 300)}`);
     }
+    this.groupCache = undefined; // a lista de membros mudou
   }
 
   /**
@@ -89,6 +90,7 @@ export class AvisaClient implements WhatsAppProvider {
         if (r?.status === false || r?.success === false || r?.data?.success === false || code >= 400) {
           throw new Error(JSON.stringify(r).slice(0, 300));
         }
+        this.groupCache = undefined; // conferir na lista nova, não na guardada
         const now = await this.isAdminsOnly(chatJid).catch((err) => `erro na lista: ${String(err).slice(0, 150)}`);
         trace.push(`${a.path}: respondeu ${JSON.stringify(r).slice(0, 300)}; IsAnnounce depois = ${String(now)}`);
         if (now === on) {
@@ -115,10 +117,47 @@ export class AvisaClient implements WhatsAppProvider {
   }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private groupCache?: { at: number; groups: any[] };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private groupFetch?: Promise<any[]>;
+  private groupCooldownUntil = 0;
+
+  /**
+   * Lista de grupos do número. Guardada por GROUPS_TTL_MS e compartilhada por todos os grupos da conexão:
+   * cada consulta vira uma consulta ao WhatsApp, e consultas demais fazem o WhatsApp responder
+   * "429 rate-overlimit" e travar o número (inclusive as respostas do bot). Depois de um 429, fica
+   * GROUPS_COOLDOWN_MS sem consultar, usando a última lista que deu certo.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private async groups(): Promise<any[]> {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const res: any = await this.call('GET', '/group/list');
-    return res?.data?.data?.Groups ?? res?.data?.Groups ?? res?.Groups ?? [];
+    const now = this.now();
+    if (this.groupCache && now - this.groupCache.at < AvisaClient.GROUPS_TTL_MS) return this.groupCache.groups;
+    if (now < this.groupCooldownUntil) {
+      if (this.groupCache) return this.groupCache.groups;
+      throw new Error('AvisaAPI GET /group/list em pausa: o WhatsApp pediu para diminuir as consultas (429)');
+    }
+    this.groupFetch ??= (async () => {
+      try {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const res: any = await this.call('GET', '/group/list');
+        const groups = res?.data?.data?.Groups ?? res?.data?.Groups ?? res?.Groups ?? [];
+        this.groupCache = { at: this.now(), groups };
+        return groups;
+      } catch (err) {
+        if (/429|rate-overlimit/i.test(String(err))) this.groupCooldownUntil = this.now() + AvisaClient.GROUPS_COOLDOWN_MS;
+        if (this.groupCache) return this.groupCache.groups;
+        throw err;
+      } finally {
+        this.groupFetch = undefined;
+      }
+    })();
+    return this.groupFetch;
+  }
+
+  static GROUPS_TTL_MS = 5 * 60_000;
+  static GROUPS_COOLDOWN_MS = 15 * 60_000;
+  private now(): number {
+    return Date.now();
   }
 
   /**
