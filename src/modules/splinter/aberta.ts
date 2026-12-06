@@ -21,7 +21,7 @@ export const OPEN_DEFAULT_RULES: Omit<Rule, 'id'>[] = [
   { category: 'Pose do dia', hashtag: '#pose', kind: 'pose', points: 1, max_per_day: 1, active: false },
 ];
 
-const OPEN_DEFAULT_SETTINGS: Partial<Challenge> = {
+export const OPEN_DEFAULT_SETTINGS: Partial<Challenge> = {
   require_location: true,
   location_radius_m: 15,
   place_types: ['gym', 'fitness_center', 'park', 'sports_complex', 'sports_club', 'stadium', 'swimming_pool'],

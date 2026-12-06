@@ -129,7 +129,7 @@ export async function runAtivacao(d: Deps, msg: InboundMessage, cmd: AtivacaoCom
     if (ch) lines.push(`Desafio ativo: *${ch.name}*.`);
     else {
       lines.push('Já funcionam #ajuda, #motivação, ?alimento, agenda e resumo.');
-      lines.push('⚠️ Para as fotos valerem pontos falta cadastrar o desafio (datas, pontuação e participantes). O dono do bot faz isso pelo arquivo do desafio.');
+      lines.push('⚠️ Para as fotos valerem pontos falta cadastrar o desafio: um admin manda #iniciarcompeticao data dias (ex.: #iniciarcompeticao 10/12 30) e inscreve a turma com #inscrever @pessoa. Ou #monitorartreinos para a competição aberta.');
     }
   } else {
     lines.push('Mande #ajuda para ver os comandos.');

@@ -69,7 +69,7 @@ Ficam em `src/features/` e rodam antes do módulo do bot, em qualquer grupo, com
 
 Comandos para todos, a qualquer momento: `#motivação`, `?alimento`, `#ajuda`.
 Durante o desafio: `#ranking`, `#equipes`, `#regras`, `#meulocal Nome` (respondendo à própria
-localização) e, para admins, `#inscrever`, `#equipe Nome @a @b`, `#posedodia`, `#pendentes`,
+localização) e, para admins, `#inscrever @pessoa`, `#remover @pessoa`, `#iniciarcompeticao data dias`, `#prorrogar dias`, `#facão N`, `#equipe Nome @a @b`, `#posedodia`, `#pendentes`,
 `#aprovar`, `#recusar motivo`.
 
 Novidade em relação ao n8n: `#meulocal` deixa cada participante cadastrar o próprio local de treino

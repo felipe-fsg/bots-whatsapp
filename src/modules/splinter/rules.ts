@@ -99,7 +99,11 @@ export type Command =
   | { type: 'confirmar'; yes: boolean }
   | { type: 'monitorar'; on: boolean }
   | { type: 'ficargostoso' }
-  | { type: 'parabens'; on: boolean };
+  | { type: 'parabens'; on: boolean }
+  | { type: 'remover' }
+  | { type: 'iniciar'; args: string }
+  | { type: 'prorrogar'; days: number }
+  | { type: 'facao'; keep: number };
 
 /** Comandos de texto. '!' ainda é aceito nos comandos antigos. */
 export function parseCommand(text: string): Command | null {
@@ -128,12 +132,24 @@ export function parseCommand(text: string): Command | null {
   const answer = /^[#!](sim|n(?:a|ã)o)(?![\p{L}\p{N}])/iu.exec(t);
   if (answer) return { type: 'confirmar', yes: answer[1]!.toLowerCase() === 'sim' };
   if (/^\?\s*[^\s?]/.test(t)) return { type: 'alimento', food: t.replace(/^\?+/, '').trim() };
-  if (/^#inscrever\b/i.test(t)) return { type: 'inscrever', name: clean(t.replace(/^#inscrever/i, ''), 60) };
+  if (/^#inscrever\b/i.test(t)) return { type: 'inscrever', name: clean(t.replace(/^#inscrever/i, '').replace(/@\S+/g, ''), 60) };
+  if (/^#remover(?![\p{L}\p{N}])/iu.test(t)) return { type: 'remover' };
+  // aceita também o jeito que o Felipe escreveu (#inicarcompeticao) e com espaço
+  const start = /^#inici?ar ?(a ?)?competi(c|ç)(a|ã)o(?![\p{L}\p{N}])/iu.exec(t);
+  if (start) return { type: 'iniciar', args: t.slice(start[0].length).trim() };
+  if (/^#prorrogar(?![\p{L}\p{N}])/iu.test(t)) return { type: 'prorrogar', days: firstInt(t) };
+  if (/^#fac(a|ã)o(?![\p{L}\p{N}])/iu.test(t)) return { type: 'facao', keep: firstInt(t) };
   if (/^#aprovar\b/i.test(t)) return { type: 'aprovar', note: t.replace(/^#aprovar/i, '').trim() };
   if (/^#recusar\b/i.test(t)) return { type: 'recusar', note: t.replace(/^#recusar/i, '').trim() };
   if (/^#meulocal\b/i.test(t)) return { type: 'meulocal', name: clean(t.replace(/^#meulocal/i, ''), 60) };
   if (/^#equipe\b/i.test(t)) return { type: 'equipe', name: clean(t.replace(/^#equipe/i, '').replace(/@\S+/g, ''), 40) };
   return null;
+}
+
+/** Primeiro número inteiro do texto (NaN se não tiver). */
+function firstInt(t: string): number {
+  const m = /\d+/.exec(t);
+  return m ? Number(m[0]) : NaN;
 }
 
 function clean(s: string, max: number): string {
