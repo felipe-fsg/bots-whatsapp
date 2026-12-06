@@ -55,18 +55,18 @@ export const splinter: BotModule = {
       return;
     }
 
-    const ch = await repo.activeChallenge(ctx.bot.id);
-    if (!ch) {
+    const chs = await repo.activeChallenges(ctx.bot.id);
+    if (!chs.length) {
       if (msg.type === 'image' && hashtags(msg.text).length) ctx.log.info({ bot: ctx.bot.id, tags: hashtags(msg.text) }, 'splinter: foto com hashtag, mas sem desafio ativo');
       return;
     }
     if (msg.type === 'image') {
-      if (hashtags(msg.text).includes(POSE_TAG)) return postPose(ctx, repo, ch, msg);
-      if (msg.editOf) return editedCaption(ctx, repo, ch, msg);
-      return checkinPhoto(ctx, repo, ch, msg);
+      if (hashtags(msg.text).includes(POSE_TAG)) return postPose(ctx, repo, chs, msg);
+      if (msg.editOf) return editedCaption(ctx, repo, chs, msg);
+      return checkinPhoto(ctx, repo, chs, msg);
     }
-    if (msg.type === 'location') return checkinLocation(ctx, repo, ch, msg);
-    if (msg.type === 'text') return lateHashtag(ctx, repo, ch, msg);
+    if (msg.type === 'location') return checkinLocation(ctx, repo, chs, msg);
+    if (msg.type === 'text') return lateHashtag(ctx, repo, chs, msg);
   },
 };
 
@@ -80,46 +80,99 @@ function ruleOf(text: string, rules: Rule[]): { rule?: Rule; off?: Rule } {
   return loose?.active ? { rule: loose } : loose ? { off: loose } : {};
 }
 
+/** Regras de cada desafio ativo (oficial primeiro, depois a competição aberta). */
+async function rulesOf(repo: SplinterRepo, chs: Challenge[]): Promise<Rule[][]> {
+  return Promise.all(chs.map((ch) => repo.rules(ch.id)));
+}
+
+function hasCategory(text: string, rules: Rule[][]): boolean {
+  return rules.some((r) => {
+    const { rule, off } = ruleOf(text, r);
+    return Boolean(rule || off);
+  });
+}
+
+type AiMemo = Map<string, Promise<{ verdict: string; analysis: string }>>;
+
 /**
  * Foto de check-in. `caption` é de onde vem a hashtag: a legenda da própria foto ou
  * uma mensagem mandada logo antes/depois (ou em resposta à foto), ou a legenda editada.
+ * Com a competição oficial e a aberta rodando juntas, a mesma foto vale nas duas (para quem
+ * está inscrito em cada uma) e o bot responde uma vez só, pela oficial se a pessoa estiver nela.
  */
-async function checkinPhoto(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage, caption = msg.text) {
-  const rules = await repo.rules(ch.id);
-  let { rule, off } = ruleOf(caption, rules);
+async function checkinPhoto(ctx: BotContext, repo: SplinterRepo, chs: Challenge[], msg: InboundMessage, caption = msg.text) {
+  const allRules = await rulesOf(repo, chs);
+  let text = caption;
   if (caption === msg.text) {
     // Hashtag mandada numa mensagem logo antes da foto? (se a foto já tem, a de antes é descartada)
     const tag = takeTag(ctx.bot.id, msg.senderPhone, msg.timestamp);
-    if (tag && !rule && !off) ({ rule, off } = ruleOf(tag, rules));
+    if (tag && !hasCategory(caption, allRules)) text = tag;
     // foto sem hashtag guardada antes desta não pega carona numa hashtag que vier depois
-    if (rule || off) takePhoto(ctx.bot.id, msg.senderPhone, msg.timestamp);
+    if (hasCategory(text, allRules)) takePhoto(ctx.bot.id, msg.senderPhone, msg.timestamp);
   }
-  if (!rule && !off) {
+  if (!hasCategory(text, allRules)) {
     // foto sem hashtag de categoria é conversa normal, mas a hashtag pode vir logo depois
     if (msg.senderPhone) rememberPhoto(ctx.bot.id, msg);
     ctx.log.info({ bot: ctx.bot.id, sender: msg.senderPhone ? `…${msg.senderPhone.slice(-4)}` : '', tags: hashtags(caption) }, 'splinter: foto sem hashtag de categoria');
     return;
   }
 
+  const ai: AiMemo = new Map();
+  let answer: string | null | undefined;
+  for (const [i, ch] of chs.entries()) {
+    const r = await checkinOne(ctx, repo, ch, allRules[i]!, msg, text, ai);
+    if (r !== undefined && answer === undefined) answer = r;
+  }
+  if (answer === undefined) return ctx.reply(M.notEnrolled(msg.pushName, chs.some((c) => c.open_mode)));
+  if (answer) await ctx.reply(answer);
+}
+
+/**
+ * Check-in da foto num desafio. Devolve undefined se a pessoa não está inscrita nele;
+ * senão, o texto da resposta (ou null quando não precisa responder).
+ */
+async function checkinOne(
+  ctx: BotContext,
+  repo: SplinterRepo,
+  ch: Challenge,
+  rules: Rule[],
+  msg: InboundMessage,
+  caption: string,
+  ai: AiMemo,
+): Promise<string | null | undefined> {
+  const { rule, off } = ruleOf(caption, rules);
   const participant = await repo.participantByPhone(ch.id, msg.senderPhone);
-  if (!participant?.active) return ctx.reply(M.notEnrolled(msg.pushName, ch.open_mode));
-  if (!rule) return ctx.reply(M.activityOff(msg.pushName, off!.category));
-  if (ch.paused) return ctx.reply(M.paused(msg.pushName));
+  if (!participant?.active) return undefined;
+  if (!rule && !off) return null; // hashtag de uma categoria que só existe na outra competição
+  if (!rule) return M.activityOff(msg.pushName, off!.category);
+  if (ch.paused) return M.paused(msg.pushName);
   const day = localDay(msg.timestamp, ch.timezone);
-  if (!inPeriod(day, localTime(msg.timestamp, ch.timezone), ch)) return ctx.reply(M.outOfPeriod(msg.pushName, ch.checkin_deadline));
+  if (!inPeriod(day, localTime(msg.timestamp, ch.timezone), ch)) return M.outOfPeriod(msg.pushName, ch.checkin_deadline);
 
   const sha = msg.image?.sha256 ?? '';
   let d: Decision = decide(rule, ch, {
-    duplicatePhoto: await repo.photoUsed(ctx.bot.id, sha),
+    duplicatePhoto: await repo.photoUsed(ctx.bot.id, sha, msg.id),
     sameDay: await repo.countSameDay(ch.id, participant.id, rule.category, day),
     sameWeek: rule.kind === 'treino' ? await repo.countWorkoutsWeek(ch.id, participant.id, day) : 0,
   });
 
+  // a IA olha a foto uma vez só, mesmo que ela valha nas duas competições
   let analysis: string | null = null;
   if (d.status === 'valido' && ch.ai_photo_check && rule.kind === 'comida') {
-    ({ d, analysis } = await judgeFood(ctx, repo, ch, msg, d));
+    if (!ai.has('comida')) ai.set('comida', judgeFood(ctx, repo, ch, msg));
+    const v = await ai.get('comida')!;
+    d = applyFoodVerdict(d, v.verdict as 'SAUDAVEL' | 'NAO_SAUDAVEL' | 'DUVIDA');
+    analysis = v.analysis;
   } else if (d.status === 'valido' && ch.ai_photo_check && ch.require_pose && rule.kind === 'pose') {
-    ({ d, analysis } = await judgePose(ctx, repo, ch, msg, d, day));
+    const pose = await repo.poseOfDay(ch.id, day);
+    if (!pose?.image) {
+      d = { ...d, status: 'em_revisao', reason: REASONS.poseMissing };
+    } else {
+      if (!ai.has('pose')) ai.set('pose', judgePose(ctx, { title: pose.title, image: pose.image, mime: pose.image_mime }, msg));
+      const v = await ai.get('pose')!;
+      d = applyPoseVerdict(d, v.verdict as 'MESMA_POSE' | 'POSE_DIFERENTE' | 'DUVIDA');
+      analysis = v.analysis;
+    }
   }
 
   const saved = await repo.insertCheckin({
@@ -134,21 +187,20 @@ async function checkinPhoto(ctx: BotContext, repo: SplinterRepo, ch: Challenge, 
     aiAnalysis: analysis,
   });
   if (!saved) {
-    ctx.log.info({ bot: ctx.bot.id, messageId: msg.id }, 'splinter: check-in desta foto já registrado');
-    return;
+    ctx.log.info({ bot: ctx.bot.id, messageId: msg.id, challenge: ch.id }, 'splinter: check-in desta foto já registrado');
+    return null;
   }
 
   if (d.status !== 'valido' || ch.confirm_valid) {
-    await ctx.reply(
-      M.photoReply({
-        name: displayName(participant),
-        category: rule.category,
-        ...d,
-        aiWhy: analysis?.replace(/^[A-Z_]+ - /, '') ?? '',
-        ch,
-      }),
-    );
+    return M.photoReply({
+      name: displayName(participant),
+      category: rule.category,
+      ...d,
+      aiWhy: analysis?.replace(/^[A-Z_]+ - /, '') ?? '',
+      ch,
+    });
   }
+  return null;
 }
 
 /**
@@ -156,72 +208,80 @@ async function checkinPhoto(ctx: BotContext, repo: SplinterRepo, ch: Challenge, 
  * sem hashtag (respondendo à foto, ou logo depois dela). Sem foto ainda, guarda a
  * hashtag por alguns minutos para a foto que vier em seguida.
  */
-async function lateHashtag(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage) {
+async function lateHashtag(ctx: BotContext, repo: SplinterRepo, chs: Challenge[], msg: InboundMessage) {
   if (!msg.senderPhone || msg.text.length > 80) return;
-  const rules = await repo.rules(ch.id);
-  const { rule, off } = ruleOf(msg.text, rules);
-  if (!rule && !off) return;
+  if (!hasCategory(msg.text, await rulesOf(repo, chs))) return;
 
   if (msg.quoted) {
     const author = await ctx.contacts.phoneOf(msg.quoted.participant, msg.chatJid);
     if (author && !samePhone(author, msg.senderPhone)) return; // foto de outra pessoa
     const cached = takePhoto(ctx.bot.id, msg.senderPhone, msg.timestamp, msg.quoted.messageId);
-    if (cached) return checkinPhoto(ctx, repo, ch, cached, msg.text);
+    if (cached) return checkinPhoto(ctx, repo, chs, cached, msg.text);
     if (msg.quoted.image) {
       const photo: InboundMessage = { ...msg, id: msg.quoted.messageId, type: 'image', image: { sha256: msg.quoted.image.sha256, mime: 'image/jpeg' } };
-      return checkinPhoto(ctx, repo, ch, photo, msg.text);
+      return checkinPhoto(ctx, repo, chs, photo, msg.text);
     }
     return;
   }
 
   const photo = takePhoto(ctx.bot.id, msg.senderPhone, msg.timestamp);
-  if (photo) return checkinPhoto(ctx, repo, ch, photo, msg.text);
+  if (photo) return checkinPhoto(ctx, repo, chs, photo, msg.text);
   rememberTag(ctx.bot.id, msg.senderPhone, msg.text, msg.timestamp);
 }
 
 /** A pessoa editou a legenda da foto para pôr a hashtag. */
-async function editedCaption(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage) {
+async function editedCaption(ctx: BotContext, repo: SplinterRepo, chs: Challenge[], msg: InboundMessage) {
   const original = takePhoto(ctx.bot.id, msg.senderPhone, msg.timestamp, msg.editOf);
   const photo: InboundMessage = original ?? { ...msg, id: msg.editOf! };
-  return checkinPhoto(ctx, repo, ch, photo, msg.text);
+  return checkinPhoto(ctx, repo, chs, photo, msg.text);
 }
 
-async function judgeFood(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage, d: Decision) {
-  if (!msg.image?.data) return { d: applyFoodVerdict(d, 'DUVIDA'), analysis: 'DUVIDA - Foto não recebida' };
+async function judgeFood(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage) {
+  if (!msg.image?.data) return { verdict: 'DUVIDA', analysis: 'DUVIDA - Foto não recebida' };
   try {
     const answer = await ctx.ai.vision(P.foodPhotoPrompt(await repo.foods(ch.id)), [{ data: msg.image.data, mime: msg.image.mime }]);
     const { verdict, why } = parseVerdict(answer, ['SAUDAVEL', 'NAO_SAUDAVEL', 'DUVIDA'] as const, 'DUVIDA');
-    return { d: applyFoodVerdict(d, verdict), analysis: `${verdict} - ${why}` };
+    return { verdict: verdict as string, analysis: `${verdict} - ${why}` };
   } catch (err) {
     ctx.log.warn({ err: String(err) }, 'IA falhou ao analisar prato');
-    return { d: applyFoodVerdict(d, 'DUVIDA'), analysis: 'DUVIDA - IA indisponível' };
+    return { verdict: 'DUVIDA', analysis: 'DUVIDA - IA indisponível' };
   }
 }
 
-async function judgePose(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage, d: Decision, day: string) {
-  const pose = await repo.poseOfDay(ch.id, day);
-  if (!pose?.image) return { d: { ...d, status: 'em_revisao' as const, reason: REASONS.poseMissing }, analysis: null };
-  if (!msg.image?.data) return { d: applyPoseVerdict(d, 'DUVIDA'), analysis: 'DUVIDA - Foto não recebida' };
+async function judgePose(ctx: BotContext, pose: { title: string; image: Buffer; mime: string | null }, msg: InboundMessage) {
+  if (!msg.image?.data) return { verdict: 'DUVIDA', analysis: 'DUVIDA - Foto não recebida' };
   try {
     const answer = await ctx.ai.vision(P.posePrompt(pose.title), [
-      { data: pose.image, mime: pose.image_mime ?? 'image/jpeg' },
+      { data: pose.image, mime: pose.mime ?? 'image/jpeg' },
       { data: msg.image.data, mime: msg.image.mime },
     ]);
     const { verdict, why } = parseVerdict(answer, ['MESMA_POSE', 'POSE_DIFERENTE', 'DUVIDA'] as const, 'DUVIDA');
-    return { d: applyPoseVerdict(d, verdict), analysis: `${verdict} - ${why}` };
+    return { verdict: verdict as string, analysis: `${verdict} - ${why}` };
   } catch (err) {
     ctx.log.warn({ err: String(err) }, 'IA falhou ao comparar pose');
-    return { d: applyPoseVerdict(d, 'DUVIDA'), analysis: 'DUVIDA - IA indisponível' };
+    return { verdict: 'DUVIDA', analysis: 'DUVIDA - IA indisponível' };
   }
 }
 
-async function checkinLocation(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage) {
-  if (!msg.location) return;
+/** Localização depois do #treino: valida o treino esperando localização em cada competição; responde uma vez. */
+async function checkinLocation(ctx: BotContext, repo: SplinterRepo, chs: Challenge[], msg: InboundMessage) {
+  let answered = false;
+  for (const ch of chs) {
+    const text = await locationOne(ctx, repo, ch, msg);
+    if (text && !answered) {
+      answered = true;
+      await ctx.reply(text);
+    }
+  }
+}
+
+async function locationOne(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage): Promise<string | null> {
+  if (!msg.location) return null;
   const participant = await repo.participantByPhone(ch.id, msg.senderPhone);
-  if (!participant) return;
+  if (!participant) return null;
   const since = new Date(msg.timestamp.getTime() - ch.location_window_min * 60_000);
   const pending = await repo.pendingLocation(ch.id, participant.id, since);
-  if (!pending) return; // localização sem treino esperando: conversa normal
+  if (!pending) return null; // localização sem treino esperando: conversa normal
 
   const { lat, lng } = msg.location;
   const own = (await repo.places(ch.id, participant.id))
@@ -242,21 +302,25 @@ async function checkinLocation(ctx: BotContext, repo: SplinterRepo, ch: Challeng
 
   await repo.setLocationResult(pending.id, place);
   const name = displayName(participant);
-  await ctx.reply(place ? M.locationOk(name, place.name, place.distance, pending.points) : M.locationNoPlace(name));
+  return place ? M.locationOk(name, place.name, place.distance, pending.points) : M.locationNoPlace(name);
 }
 
-async function postPose(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage) {
+async function postPose(ctx: BotContext, repo: SplinterRepo, chs: Challenge[], msg: InboundMessage) {
+  const ch = chs[0]!;
   if (!(await ctx.isAdmin(msg.senderPhone))) return ctx.reply(M.onlyAdmin('cadastrar a pose do dia'));
   const title = msg.text.replace(/#posedodia/gi, '').trim();
-  await repo.addPose({
-    challengeId: ch.id,
-    day: localDay(msg.timestamp, ch.timezone),
-    title: title || 'Pose do dia',
-    image: msg.image?.data,
-    mime: msg.image?.mime,
-    postedBy: msg.pushName,
-    msgId: msg.id,
-  });
+  // a pose vale para as duas competições, se estiverem rodando juntas
+  for (const c of chs) {
+    await repo.addPose({
+      challengeId: c.id,
+      day: localDay(msg.timestamp, c.timezone),
+      title: title || 'Pose do dia',
+      image: msg.image?.data,
+      mime: msg.image?.mime,
+      postedBy: msg.pushName,
+      msgId: msg.id,
+    });
+  }
   const poseRule = (await repo.rules(ch.id)).find((r) => r.kind === 'pose');
   if (poseRule && !poseRule.active) {
     return ctx.reply(`🐀 Guardei a pose do dia${title ? ` (${title})` : ''}, mas a atividade ${poseRule.category} está desativada e não vale ponto. Para ligar: #ativar ${poseRule.hashtag.replace(/^#/, '')}`);
@@ -271,11 +335,14 @@ const PARTICIPANT_COMMANDS = new Set<Command['type']>(['ranking', 'equipes', 're
 
 async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage, cmd: Command) {
   // quem não está inscrito recebe a orientação para falar com um admin (admins podem ver tudo)
+  // com as duas competições rodando, quem está em qualquer uma delas pode ver
+  const others = ch.status === 'ativo' ? (await repo.activeChallenges(ctx.bot.id)).filter((c) => c.id !== ch.id) : [];
   if (PARTICIPANT_COMMANDS.has(cmd.type) && !(await ctx.isAdmin(msg.senderPhone))) {
-    const p = await repo.participantByPhone(ch.id, msg.senderPhone);
+    let p = await repo.participantByPhone(ch.id, msg.senderPhone);
+    for (const o of others) if (!p?.active) p = await repo.participantByPhone(o.id, msg.senderPhone);
     if (!p?.active) {
       if (cmd.type === 'regras') return ctx.reply(`${M.rulesText(ch, await repo.rules(ch.id))}\n\n${M.notEnrolled(msg.pushName, ch.open_mode)}`);
-      return ctx.reply(M.notEnrolled(msg.pushName, ch.open_mode));
+      return ctx.reply(M.notEnrolled(msg.pushName, ch.open_mode || others.some((o) => o.open_mode)));
     }
   }
   if (ch.open_mode && (cmd.type === 'equipes' || cmd.type === 'equipe')) {
@@ -283,7 +350,7 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
   }
   switch (cmd.type) {
     case 'ranking':
-      return ctx.reply(M.rankingText(ch.name, await repo.ranking(ch.id)) + (ch.paused ? M.PAUSED_NOTE : ''));
+      return showRanking(ctx, repo, [ch, ...others]);
     case 'equipes':
       return ctx.reply(M.teamRankingText(ch.name, await repo.teamRanking(ch.id, ch.team_bonus_points)));
     case 'regras':
@@ -321,10 +388,10 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
     case 'inscrever':
       return enroll(ctx, repo, ch, msg, cmd.name);
     case 'pendentes':
-      return listReview(ctx, repo, ch);
+      return listReview(ctx, repo, [ch, ...others]);
     case 'aprovar':
     case 'recusar':
-      return review(ctx, repo, ch, msg, cmd.type === 'aprovar', cmd.note);
+      return review(ctx, repo, [ch, ...others], msg, cmd.type === 'aprovar', cmd.note);
     case 'equipe':
       return makeTeam(ctx, repo, ch, msg, cmd.name);
     case 'remover':
@@ -384,8 +451,24 @@ async function saveOwnPlace(ctx: BotContext, repo: SplinterRepo, ch: Challenge, 
   await ctx.reply(`📍 ${displayName(participant)}, guardei *${name}* como seu local de treino. Os próximos treinos ali valem direto.`);
 }
 
-async function listReview(ctx: BotContext, repo: SplinterRepo, ch: Challenge) {
-  const rows = await repo.inReview(ch.id);
+/**
+ * #ranking: com a competição oficial e o monitoramento de treinos rodando juntos, mostra os dois:
+ * primeiro o oficial (que vale prêmio), depois o do monitoramento (todo mundo que entrou e postou).
+ */
+async function showRanking(ctx: BotContext, repo: SplinterRepo, chs: Challenge[]) {
+  const parts: string[] = [];
+  for (const c of chs) {
+    const title = chs.length > 1 ? (c.open_mode ? 'Monitoramento de treinos (todo mundo que postou)' : `Campeonato oficial (vale prêmio): ${c.name}`) : c.name;
+    // no monitoramento entra só quem já pontuou; no oficial aparecem todos os inscritos
+    const rows = (await repo.ranking(c.id)).filter((r) => !c.open_mode || r.points > 0);
+    parts.push(M.rankingText(title, rows) + (c.paused ? M.PAUSED_NOTE : ''));
+  }
+  return ctx.reply(parts.join('\n\n'));
+}
+
+async function listReview(ctx: BotContext, repo: SplinterRepo, chs: Challenge[]) {
+  const ch = chs[0]!;
+  const rows = await repo.inReview(chs.map((c) => c.id));
   if (!rows.length) return ctx.reply('✅ Nenhum check-in em revisão. O dojô está em ordem.');
   const L = [`📝 *Check-ins em revisão* (${rows.length})`];
   rows.slice(0, 20).forEach((r, i) => {
@@ -397,12 +480,16 @@ async function listReview(ctx: BotContext, repo: SplinterRepo, ch: Challenge) {
   return ctx.reply(L.join('\n'));
 }
 
-async function review(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage, approve: boolean, note: string) {
-  const row = msg.quoted ? await repo.checkinByMessage(ch.id, msg.quoted.messageId) : null;
+/** #aprovar / #recusar: vale para o check-in da foto nas duas competições, se ela contou nas duas. */
+async function review(ctx: BotContext, repo: SplinterRepo, chs: Challenge[], msg: InboundMessage, approve: boolean, note: string) {
+  const rows = msg.quoted ? await repo.checkinsByMessage(chs.map((c) => c.id), msg.quoted.messageId) : [];
+  const row = rows[0];
   if (!row) return ctx.reply('⚠️ Não achei esse check-in. Responda direto à foto do participante com #aprovar ou #recusar.');
-  const points = approve ? Number(row.rule_points ?? row.points) || 0 : 0;
   const reason = `${approve ? 'Aprovado' : 'Recusado'} por ${msg.pushName}${note ? `: ${note}` : ''}`;
-  await repo.review(row.id, approve, points, reason, msg.senderPhone);
+  for (const r of rows) {
+    await repo.review(r.id, approve, approve ? Number(r.rule_points ?? r.points) || 0 : 0, reason, msg.senderPhone);
+  }
+  const points = approve ? Number(row.rule_points ?? row.points) || 0 : 0;
   const day = row.day.split('-').reverse().join('/');
   await ctx.reply(
     approve

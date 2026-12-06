@@ -147,15 +147,15 @@ export const onlyAdmin = (what: string) => `🛡️ Só os admins podem ${what}.
 export function fitnessCommands(ch: Challenge | null): string[] {
   const open = ch?.open_mode ?? false;
   const L = ['🏋️ *Comandos do desafio*'];
-  if (open || !ch) L.push('• #ficargostoso / #ficargostosa - entra na competição aberta, a qualquer momento');
-  L.push('• #ranking - ranking individual');
+  L.push('• #ficargostoso / #ficargostosa - entra no monitoramento de treinos (competição aberta), a qualquer momento. No campeonato oficial só entra quem um admin inscreve');
+  L.push('• #ranking - ranking individual (com o monitoramento ligado junto, mostra os dois: oficial e monitoramento)');
   if (!open) L.push('• #equipes - ranking das equipes');
   L.push('• #atividades - mostra quais atividades estão valendo ponto');
   L.push('• #meulocal Nome - respondendo à sua localização, cadastra seu local de treino');
   L.push('• #regras - estas regras');
   L.push('', '🛡️ *Comandos dos admins*');
-  if (!ch || open) L.push('• #monitorartreinos - liga a competição aberta (qualquer um entra, pontos individuais, sem duplas)');
-  if (open || !ch) {
+  L.push('• #monitorartreinos - liga o monitoramento de treinos (competição aberta: qualquer um entra, pontos individuais, sem duplas). Pode rodar junto com o campeonato oficial; a mesma foto conta nos dois');
+  {
     L.push('• #pararmonitoramento - encerra a competição aberta (inscritos e pontos ficam guardados)');
     L.push('• #desativarparabens / #ativarparabens - desliga ou liga os parabéns das 6h para quem mais pontuou no dia anterior');
   }

@@ -33,7 +33,8 @@ export async function toggleOpen(ctx: BotContext, repo: SplinterRepo, msg: Inbou
   if (!(await ctx.isAdmin(msg.senderPhone))) {
     return ctx.reply(M.onlyAdmin(on ? 'ligar a competição aberta de treinos' : 'desligar a competição aberta de treinos'));
   }
-  const active = await repo.activeChallenge(ctx.bot.id);
+  // o monitoramento roda junto com a competição oficial, se houver uma
+  const active = await repo.activeOpenChallenge(ctx.bot.id);
   if (!on) {
     if (!active?.open_mode) return ctx.reply('ℹ️ A competição aberta de treinos não está ligada neste grupo.');
     await repo.stopChallenge(active.id);
@@ -43,11 +44,6 @@ export async function toggleOpen(ctx: BotContext, repo: SplinterRepo, msg: Inbou
   }
   if (active?.open_mode) {
     return ctx.reply(`✅ A competição aberta já está ligada. Para entrar: *#ficargostoso* ou *#ficargostosa*. Mande #regras para ver como pontuar.`);
-  }
-  if (active) {
-    return ctx.reply(
-      `⚠️ Este grupo já tem a competição *${active.name}* rolando (com inscrição pelos admins). Só cabe uma por vez: a competição aberta pode ser ligada depois que ela terminar.`,
-    );
   }
   const today = localDay(ctx.now(), ctx.timezone);
   const { ch, created } = await repo.startOpenChallenge(ctx.bot.id, today, { rules: OPEN_DEFAULT_RULES, settings: OPEN_DEFAULT_SETTINGS });
@@ -72,9 +68,13 @@ export async function toggleOpen(ctx: BotContext, repo: SplinterRepo, msg: Inbou
 
 /** #ficargostoso / #ficargostosa: a própria pessoa entra na competição aberta. */
 export async function selfEnroll(ctx: BotContext, repo: SplinterRepo, msg: InboundMessage) {
-  const ch = await repo.activeChallenge(ctx.bot.id);
-  if (!ch) return ctx.reply('ℹ️ A competição aberta de treinos não está ligada neste grupo. Um admin liga com #monitorartreinos.');
-  if (!ch.open_mode) return ctx.reply(M.notEnrolled(msg.pushName));
+  const ch = await repo.activeOpenChallenge(ctx.bot.id);
+  if (!ch) {
+    const official = await repo.activeChallenge(ctx.bot.id);
+    // na competição oficial (vale prêmio) só entra quem um admin inscreve
+    if (official) return ctx.reply(M.notEnrolled(msg.pushName));
+    return ctx.reply('ℹ️ A competição aberta de treinos não está ligada neste grupo. Um admin liga com #monitorartreinos.');
+  }
   if (!msg.senderPhone) {
     return ctx.reply(`⚠️ ${msg.pushName || 'Jovem guerreiro'}, o WhatsApp não me mostrou seu número, então não consegui te inscrever. Peça a um admin para te inscrever com #inscrever.`);
   }
@@ -97,7 +97,7 @@ export async function selfEnroll(ctx: BotContext, repo: SplinterRepo, msg: Inbou
 /** #ativarparabens / #desativarparabens: só admins, só na competição aberta. */
 export async function toggleCongrats(ctx: BotContext, repo: SplinterRepo, msg: InboundMessage, on: boolean) {
   if (!(await ctx.isAdmin(msg.senderPhone))) return ctx.reply(M.onlyAdmin(`${on ? 'ativar' : 'desativar'} os parabéns do dia`));
-  const ch = await repo.activeChallenge(ctx.bot.id);
+  const ch = await repo.activeOpenChallenge(ctx.bot.id);
   if (!ch?.open_mode) return ctx.reply('ℹ️ Os parabéns do dia são da competição aberta de treinos. Ligue antes com #monitorartreinos.');
   if (ch.daily_congrats === on) {
     return ctx.reply(on ? '✅ Os parabéns do dia já estão ligados.' : '⛔ Os parabéns do dia já estão desligados.');
@@ -112,7 +112,7 @@ export async function toggleCongrats(ctx: BotContext, repo: SplinterRepo, msg: I
 
 /** Job das 6h: parabeniza quem teve a maior pontuação do dia anterior (empates levam todos). */
 export async function congratulateDay(ctx: BotContext, repo: SplinterRepo): Promise<void> {
-  const ch = await repo.activeChallenge(ctx.bot.id);
+  const ch = await repo.activeOpenChallenge(ctx.bot.id);
   if (!ch?.open_mode || !ch.daily_congrats || ch.paused) return;
   const day = local(ctx.now(), ch.timezone).minus({ days: 1 }).toISODate()!;
   const scores = await repo.dayScores(ch.id, day);
