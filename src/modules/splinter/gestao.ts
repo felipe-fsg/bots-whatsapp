@@ -165,13 +165,13 @@ export async function startCompetition(ctx: BotContext, repo: SplinterRepo, msg:
     if (started) return;
   }
   const carry = active?.open_mode
-    ? 'Quem entrou na competição aberta com #ficargostoso NÃO passa para esta: aqui só entra quem um admin inscrever com #inscrever @pessoa (já dá para inscrever antes do dia).'
+    ? 'Quem entrou no monitoramento de treinos com #ficargostoso NÃO passa para esta: aqui só entra quem um admin inscrever com #inscrever @pessoa (já dá para inscrever antes do dia). O monitoramento continua rodando junto.'
     : `No dia, ${active ? `quem está no ${active.name}` : 'quem estava inscrito na última competição'} entra automaticamente (menos quem saiu com #remover).`;
   return ctx.reply(
     [
       `📅 *Competição ${rescheduled ? 'remarcada' : 'marcada'}!* ${ch.name}`,
       `Começa em ${br(ch.starts_on)} e vai até ${br(ch.ends_on)} (${parsed.days} dia${parsed.days > 1 ? 's' : ''}).`,
-      carry + (active?.open_mode ? ' A competição aberta é encerrada nesse dia.' : ''),
+      carry,
       ...(active?.open_mode ? [] : ['Novos participantes: #inscrever @pessoa.']),
     ].join('\n'),
   );

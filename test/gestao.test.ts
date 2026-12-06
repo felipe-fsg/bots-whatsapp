@@ -208,8 +208,54 @@ describe('competição aberta x competição de verdade', () => {
     await runStart();
     expect(w.wa.last()).toContain('Inscritos: 1');
     expect(await ranking(marcada!.id)).toEqual([ANA]);
+    // o monitoramento continua rodando junto; quem está nele segue só nele
+    expect((await w.sql`select status from splinter_challenges where open_mode`)[0]!.status).toBe('ativo');
     await w.send({ phone: NOVO, at: '2026-11-15T12:01:00Z', text: '#ficargostoso' });
-    expect(w.wa.last()).toContain('fale com um dos admins');
+    expect(w.wa.last()).toContain('já está na competição');
     expect(await ranking(marcada!.id)).toEqual([ANA]);
+  });
+});
+
+describe('monitoramento de treinos e campeonato oficial juntos', () => {
+  it('a mesma foto conta nos dois; #ranking mostra os dois; #aprovar vale nos dois', async () => {
+    w = await world({ challenge: { require_location: false } });
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:00:00Z', text: '#monitorartreinos' });
+    const [open] = await w.sql`select id from splinter_challenges where open_mode`;
+    await w.sql`update splinter_challenges set require_location = false, confirm_valid = true`;
+    await w.send({ phone: ANA, at: '2026-11-09T09:01:00Z', text: '#ficargostoso' });
+    await w.send({ phone: NOVO, name: 'Carlos', at: '2026-11-09T09:02:00Z', text: '#ficargostoso' });
+
+    w.wa.clear();
+    await w.send({ id: 'J1', phone: ANA, at: '2026-11-09T10:00:00Z', image: { sha: 'j1', caption: '#agua' } });
+    await w.send({ id: 'J2', phone: NOVO, at: '2026-11-09T10:01:00Z', image: { sha: 'j2', caption: '#agua' } });
+    // Bruno está só no oficial
+    await w.send({ id: 'J3', phone: BRUNO, at: '2026-11-09T10:02:00Z', image: { sha: 'j3', caption: '#agua' } });
+    expect(w.wa.sent.filter((m) => m.text.includes('não está inscrito'))).toHaveLength(0);
+    const per = await w.sql`select challenge_id, count(*)::int as n from splinter_checkins where status = 'valido' group by challenge_id`;
+    expect(Object.fromEntries(per.map((r) => [r.challenge_id, r.n]))).toEqual({ [w.challengeId]: 2, [open!.id]: 2 });
+    // uma resposta por foto, mesmo valendo nas duas
+    expect(w.wa.sent).toHaveLength(3);
+    expect(w.wa.sent.filter((m) => m.text.includes('Ana'))).toHaveLength(1);
+
+    await w.send({ phone: NOVO, at: '2026-11-09T11:00:00Z', text: '#ranking' });
+    const r = w.wa.last();
+    expect(r).toContain('Campeonato oficial (vale prêmio): Desafio de Novembro');
+    expect(r).toContain('Monitoramento de treinos');
+    const [oficial, monit] = r.split('Monitoramento de treinos');
+    expect(oficial).not.toContain('Carlos');
+    expect(oficial).toContain('Felipe'); // inscrito no oficial aparece mesmo com 0
+    expect(monit).toContain('Carlos');
+    expect(monit).not.toContain('Bruno');
+
+    // comida em revisão nas duas; #aprovar resolve as duas
+    w.ai.visionAnswer = 'VEREDITO: DUVIDA\nMOTIVO: não dá para ver.';
+    await w.send({ id: 'J4', phone: ANA, at: '2026-11-09T12:00:00Z', image: { sha: 'j4', caption: '#comida' } });
+    expect(w.ai.prompts.filter((p) => p.includes('saudável') || p.includes('SAUDAVEL'))).toHaveLength(1);
+    expect((await w.sql`select 1 from splinter_checkins where provider_msg_id = 'J4' and status = 'em_revisao'`).length).toBe(2);
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:05:00Z', text: '#pendentes' });
+    expect(w.wa.last()).toContain('(1)');
+    await w.send({ phone: ADMIN, at: '2026-11-09T12:06:00Z', text: '#aprovar', quoted: { id: 'J4', participant: jid(ANA) } });
+    expect(w.wa.last()).toContain('aprovado');
+    expect((await w.sql`select 1 from splinter_checkins where provider_msg_id = 'J4' and status = 'valido'`).length).toBe(2);
   });
 });

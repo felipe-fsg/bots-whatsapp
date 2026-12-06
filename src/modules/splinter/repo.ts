@@ -7,10 +7,26 @@ import type { Challenge, Checkin, CheckinStatus, Participant, Rule } from './typ
 export class SplinterRepo {
   constructor(private readonly sql: Sql) {}
 
-  /** Desafio ativo do bot. */
+  /**
+   * Desafio ativo do bot. A competição oficial e a aberta (monitoramento de treinos) podem rodar
+   * juntas: aqui vem a oficial, se houver.
+   */
   async activeChallenge(botId: string): Promise<Challenge | null> {
     const rows = await this.sql<Challenge[]>`
-      select * from splinter_challenges where bot_id = ${botId} and status = 'ativo' limit 1`;
+      select * from splinter_challenges where bot_id = ${botId} and status = 'ativo' order by open_mode limit 1`;
+    return rows[0] ?? null;
+  }
+
+  /** Todos os desafios ativos (oficial primeiro, depois a aberta). */
+  activeChallenges(botId: string): Promise<Challenge[]> {
+    return this.sql<Challenge[]>`
+      select * from splinter_challenges where bot_id = ${botId} and status = 'ativo' order by open_mode`;
+  }
+
+  /** Competição aberta (#monitorartreinos) ligada, se houver. */
+  async activeOpenChallenge(botId: string): Promise<Challenge | null> {
+    const rows = await this.sql<Challenge[]>`
+      select * from splinter_challenges where bot_id = ${botId} and status = 'ativo' and open_mode limit 1`;
     return rows[0] ?? null;
   }
 
@@ -21,7 +37,7 @@ export class SplinterRepo {
   async currentChallenge(botId: string): Promise<Challenge | null> {
     const rows = await this.sql<Challenge[]>`
       select * from splinter_challenges where bot_id = ${botId}
-      order by case status when 'ativo' then 0 when 'rascunho' then 1 else 2 end, starts_on desc limit 1`;
+      order by case status when 'ativo' then 0 when 'rascunho' then 1 else 2 end, open_mode, starts_on desc limit 1`;
     return rows[0] ?? null;
   }
 
@@ -129,9 +145,10 @@ export class SplinterRepo {
         order by starts_on limit 1 for update`;
       if (!next) return null;
       const [previous] = await tx<Challenge[]>`
-        select * from splinter_challenges where bot_id = ${botId} and id <> ${next.id} and status <> 'rascunho'
+        select * from splinter_challenges where bot_id = ${botId} and id <> ${next.id} and status <> 'rascunho' and not open_mode
         order by (status = 'ativo') desc, created_at desc limit 1`;
-      await tx`update splinter_challenges set status = 'encerrado' where bot_id = ${botId} and status = 'ativo'`;
+      // a competição aberta (monitoramento) continua rodando junto
+      await tx`update splinter_challenges set status = 'encerrado' where bot_id = ${botId} and status = 'ativo' and not open_mode`;
       const [ch] = await tx<Challenge[]>`update splinter_challenges set status = 'ativo' where id = ${next.id} returning *`;
       let carried = 0;
       // da competição aberta ninguém passa: quem entrou com #ficargostoso não entra na competição de verdade
@@ -263,11 +280,12 @@ export class SplinterRepo {
   }
 
   /** A mesma foto (hash do WhatsApp) já foi usada em qualquer desafio deste bot, mesmo antes de um #reiniciar? */
-  async photoUsed(botId: string, sha256: string): Promise<boolean> {
+  async photoUsed(botId: string, sha256: string, msgId = ''): Promise<boolean> {
     if (!sha256) return false;
+    // a mesma mensagem conta na oficial e na aberta: o check-in dela na outra competição não é "foto repetida"
     const rows = await this.sql`
       select 1 from splinter_checkins c join splinter_challenges ch on ch.id = c.challenge_id
-      where ch.bot_id = ${botId} and c.photo_sha256 = ${sha256}
+      where ch.bot_id = ${botId} and c.photo_sha256 = ${sha256} and c.provider_msg_id <> ${msgId}
       union all
       select 1 from splinter_checkins_arquivo a join splinter_resets r on r.id = a.reset_id
       join splinter_challenges ch on ch.id = r.challenge_id
@@ -294,7 +312,7 @@ export class SplinterRepo {
       values
         (${c.challengeId}, ${c.participantId}, ${c.rule.id}, ${c.rule.category}, ${c.rule.kind}, ${c.msgId}, ${c.sentAt},
          ${c.day}, ${c.status}, ${c.reason}, ${c.points}, ${c.sha256 || null}, ${c.aiAnalysis})
-      on conflict (provider_msg_id) do nothing
+      on conflict (challenge_id, provider_msg_id) do nothing
       returning *`;
     return rows[0] ?? null;
   }
@@ -436,20 +454,26 @@ export class SplinterRepo {
       group by m.team_id order by points desc, name`;
   }
 
-  inReview(challengeId: string) {
+  /** Check-ins em revisão nos desafios dados (a mesma foto nas duas competições aparece uma vez). */
+  inReview(challengeIds: string[]) {
     return this.sql<{ name: string; category: string; sent_at: Date; reason: string }[]>`
-      select coalesce(nullif(p.ranking_name, ''), p.name) as name, c.category, c.sent_at, c.reason
-      from splinter_checkins c join splinter_participants p on p.id = c.participant_id
-      where c.challenge_id = ${challengeId} and c.status = 'em_revisao' order by c.sent_at`;
+      select * from (
+        select distinct on (c.provider_msg_id) coalesce(nullif(p.ranking_name, ''), p.name) as name, c.category, c.sent_at, c.reason
+        from splinter_checkins c join splinter_participants p on p.id = c.participant_id
+        where c.challenge_id = any(${challengeIds}::uuid[]) and c.status = 'em_revisao'
+        order by c.provider_msg_id
+      ) x order by sent_at`;
   }
 
-  async checkinByMessage(challengeId: string, msgId: string) {
-    const rows = await this.sql<(Checkin & { name: string; rule_points: number | null })[]>`
+  /** Check-ins de uma foto em todos os desafios dados (oficial e aberta). */
+  checkinsByMessage(challengeIds: string[], msgId: string) {
+    return this.sql<(Checkin & { name: string; rule_points: number | null })[]>`
       select c.*, coalesce(nullif(p.ranking_name, ''), p.name) as name, r.points as rule_points
       from splinter_checkins c join splinter_participants p on p.id = c.participant_id
       left join splinter_rules r on r.id = c.rule_id
-      where c.challenge_id = ${challengeId} and c.provider_msg_id = ${msgId}`;
-    return rows[0] ?? null;
+      join splinter_challenges ch on ch.id = c.challenge_id
+      where c.challenge_id = any(${challengeIds}::uuid[]) and c.provider_msg_id = ${msgId}
+      order by ch.open_mode`;
   }
 
   async review(id: string, approve: boolean, points: number, reason: string, reviewer: string): Promise<void> {

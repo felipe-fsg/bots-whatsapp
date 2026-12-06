@@ -9,11 +9,11 @@ import { startDue } from './gestao.js';
 /** Treinos que ficaram sem localização no prazo vão para a revisão dos admins. */
 async function expireLocations(ctx: BotContext): Promise<void> {
   const repo = new SplinterRepo(ctx.sql);
-  const ch = await repo.activeChallenge(ctx.bot.id);
-  if (!ch) return;
-  const before = new Date(ctx.now().getTime() - ch.location_window_min * 60_000);
-  const n = await repo.expireLocations(ch.id, before);
-  if (n) ctx.log.info({ bot: ctx.bot.id, n }, 'treinos sem localização foram para revisão');
+  for (const ch of await repo.activeChallenges(ctx.bot.id)) {
+    const before = new Date(ctx.now().getTime() - ch.location_window_min * 60_000);
+    const n = await repo.expireLocations(ch.id, before);
+    if (n) ctx.log.info({ bot: ctx.bot.id, challenge: ch.id, n }, 'treinos sem localização foram para revisão');
+  }
 }
 
 /** Monta os números do desafio para a IA escrever como Mestre Splinter. */

@@ -41,11 +41,14 @@ describe('comandos da competição aberta', () => {
 });
 
 describe('#monitorartreinos', () => {
-  it('não liga por cima de uma competição normal em andamento, e só admin liga', async () => {
+  it('liga junto com a competição oficial, e só admin liga', async () => {
     w = await world();
+    await w.send({ phone: ANA, at: '2026-11-09T12:01:00Z', text: '#monitorartreinos' });
+    expect(w.wa.last()).toContain('Só os admins');
     await w.send({ phone: ADMIN, at: '2026-11-09T12:00:00Z', text: '#monitorartreinos' });
-    expect(w.wa.last()).toContain('já tem a competição *Desafio de Novembro*');
-    expect(await aberta()).toBeUndefined();
+    expect(w.wa.last()).toContain('Competição aberta de treinos ligada');
+    expect((await aberta())!.status).toBe('ativo');
+    expect((await w.sql`select status from splinter_challenges where id = ${w.challengeId}`)[0]!.status).toBe('ativo');
 
     await w.sql`delete from splinter_challenges`;
     await w.send({ phone: ANA, at: '2026-11-09T12:01:00Z', text: '#monitorartreinos' });
