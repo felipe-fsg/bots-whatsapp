@@ -119,7 +119,8 @@ export class SplinterRepo {
   /**
    * Começa a competição marcada se o dia chegou: encerra a que estava ativa e traz os inscritos
    * dela (e os eliminados no #facão; quem saiu com #remover fica de fora). Sem competição ativa,
-   * traz os da última que houve. Devolve nulo se não tinha nada para começar.
+   * traz os da última que houve. Se a anterior era a competição aberta, não traz ninguém: na
+   * competição de verdade só entra quem um admin inscreve. Devolve nulo se não tinha nada para começar.
    */
   async activateScheduled(botId: string, today: string): Promise<{ ch: Challenge; previous: Challenge | null; carried: number } | null> {
     return this.sql.begin(async (tx) => {
@@ -133,7 +134,8 @@ export class SplinterRepo {
       await tx`update splinter_challenges set status = 'encerrado' where bot_id = ${botId} and status = 'ativo'`;
       const [ch] = await tx<Challenge[]>`update splinter_challenges set status = 'ativo' where id = ${next.id} returning *`;
       let carried = 0;
-      if (previous) {
+      // da competição aberta ninguém passa: quem entrou com #ficargostoso não entra na competição de verdade
+      if (previous && !previous.open_mode) {
         const rows = await tx`
           insert into splinter_participants (challenge_id, phone, name, ranking_name)
           select ${next.id}, phone, name, ranking_name from splinter_participants

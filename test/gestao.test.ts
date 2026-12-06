@@ -184,3 +184,32 @@ describe('#facão', () => {
     expect(await ranking()).toHaveLength(3);
   });
 });
+
+describe('competição aberta x competição de verdade', () => {
+  it('#ficargostoso não inscreve na competição de verdade e ninguém da aberta passa para ela', async () => {
+    w = await world({ challenge: { require_location: false } });
+    await w.send({ phone: NOVO, at: '2026-11-09T10:00:00Z', text: '#ficargostoso' });
+    expect(w.wa.last()).toContain('fale com um dos admins');
+    expect(await ranking()).not.toContain(NOVO);
+
+    // grupo só com a competição aberta, gente entrando sozinha
+    await w.sql`delete from splinter_challenges`;
+    await w.send({ phone: ADMIN, at: '2026-11-09T10:01:00Z', text: '#monitorartreinos' });
+    await w.send({ phone: NOVO, at: '2026-11-09T10:02:00Z', text: '#ficargostoso' });
+    await w.send({ phone: ADMIN, at: '2026-11-09T10:03:00Z', text: '#iniciarcompeticao 15/11 10' });
+    expect(w.wa.last()).toContain('NÃO passa para esta');
+
+    // inscrição feita antes do dia vai para a competição marcada, não para a aberta
+    await w.send({ phone: ADMIN, at: '2026-11-09T10:04:00Z', text: `#inscrever @${ANA}`, mentions: [jid(ANA)] });
+    const [marcada] = await w.sql`select id from splinter_challenges where status = 'rascunho'`;
+    expect(await ranking(marcada!.id)).toEqual([ANA]);
+
+    w.now.value = new Date('2026-11-15T12:00:00Z');
+    await runStart();
+    expect(w.wa.last()).toContain('Inscritos: 1');
+    expect(await ranking(marcada!.id)).toEqual([ANA]);
+    await w.send({ phone: NOVO, at: '2026-11-15T12:01:00Z', text: '#ficargostoso' });
+    expect(w.wa.last()).toContain('fale com um dos admins');
+    expect(await ranking(marcada!.id)).toEqual([ANA]);
+  });
+});

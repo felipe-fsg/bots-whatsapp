@@ -47,7 +47,9 @@ export const splinter: BotModule = {
       if (command.type === 'ficargostoso') return selfEnroll(ctx, repo, msg);
       if (command.type === 'parabens') return toggleCongrats(ctx, repo, msg, command.on);
       if (command.type === 'iniciar') return startCompetition(ctx, repo, msg, command.args);
-      const ch = await repo.currentChallenge(ctx.bot.id);
+      let ch = await repo.currentChallenge(ctx.bot.id);
+      // com a competição aberta rolando e uma de verdade marcada, #inscrever e #remover valem para a marcada
+      if (ch?.open_mode && (command.type === 'inscrever' || command.type === 'remover')) ch = (await repo.scheduledChallenge(ctx.bot.id)) ?? ch;
       if (!ch && command.type === 'regras') return ctx.reply(M.noChallengeRules());
       if (ch) await runCommand(ctx, repo, ch, msg, command);
       return;
