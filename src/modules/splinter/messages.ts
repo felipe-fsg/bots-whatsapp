@@ -159,7 +159,13 @@ export function fitnessCommands(ch: Challenge | null): string[] {
     L.push('• #pararmonitoramento - encerra a competição aberta (inscritos e pontos ficam guardados)');
     L.push('• #desativarparabens / #ativarparabens - desliga ou liga os parabéns das 6h para quem mais pontuou no dia anterior');
   }
-  L.push('• #inscrever - responda à mensagem com o nome da pessoa. Para corrigir o nome: #inscrever Nome Sobrenome');
+  L.push('• #inscrever @pessoa - inscreve quem foi marcado (pode marcar várias). Para pôr outro nome no ranking: #inscrever @pessoa Nome Sobrenome');
+  L.push('• #remover @pessoa - tira da competição (o histórico fica guardado; volta com #inscrever)');
+  if (!open) {
+    L.push('• #iniciarcompeticao data dias - marca uma competição nova. Ex.: #iniciarcompeticao 10/12 30 (começa em 10/12 e dura 30 dias)');
+    L.push('• #prorrogar dias - estica a competição. Ex.: #prorrogar 7');
+    L.push('• #facão N - ficam só os N primeiros do ranking; o bot mostra quem sai e pede #sim (empate com o último que fica não elimina)');
+  }
   if (!open) L.push('• #equipe Nome da Equipe @pessoa1 @pessoa2 - monta ou troca uma equipe');
   L.push('• #posedodia - mande a foto da pose do dia com essa hashtag (pode escrever o nome da pose junto)');
   L.push('• #pendentes - lista os check-ins em revisão');

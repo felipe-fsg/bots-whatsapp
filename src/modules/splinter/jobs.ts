@@ -4,6 +4,7 @@ import { SplinterRepo } from './repo.js';
 import * as P from './prompts.js';
 import { br } from '../../core/time.js';
 import { congratulateDay } from './aberta.js';
+import { startDue } from './gestao.js';
 
 /** Treinos que ficaram sem localização no prazo vão para a revisão dos admins. */
 async function expireLocations(ctx: BotContext): Promise<void> {
@@ -81,6 +82,8 @@ async function mestreSplinter(ctx: BotContext): Promise<void> {
 }
 
 export const splinterJobs: ScheduledJob[] = [
+  // competição marcada com #iniciarcompeticao começa sozinha no dia (logo depois da meia-noite)
+  { name: 'inicio-competicao', cron: '*/5 * * * *', run: async (ctx) => void (await startDue(ctx, new SplinterRepo(ctx.sql))) },
   { name: 'localizacao-vencida', cron: '*/5 * * * *', run: expireLocations },
   { name: 'mestre-splinter', cron: '0 4-23 * * *', run: mestreSplinter },
   { name: 'parabens-do-dia', cron: '0 6 * * *', run: (ctx) => congratulateDay(ctx, new SplinterRepo(ctx.sql)) },

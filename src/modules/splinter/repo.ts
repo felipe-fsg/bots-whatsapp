@@ -1,3 +1,4 @@
+import type postgres from 'postgres';
 import type { Sql } from '../../db.js';
 import { digits, last8 } from '../../core/phone.js';
 import type { Challenge, Checkin, CheckinStatus, Participant, Rule } from './types.js';
@@ -45,20 +46,7 @@ export class SplinterRepo {
     return this.sql.begin(async (tx) => {
       const [model] = await tx<Challenge[]>`
         select * from splinter_challenges where bot_id = ${botId} and not open_mode order by created_at desc limit 1`;
-      const copy = model
-        ? {
-            checkin_deadline: model.checkin_deadline,
-            require_location: model.require_location,
-            location_window_min: model.location_window_min,
-            location_radius_m: model.location_radius_m,
-            place_types: model.place_types,
-            max_workouts_week: model.max_workouts_week,
-            ai_photo_check: model.ai_photo_check,
-            require_pose: model.require_pose,
-            confirm_valid: model.confirm_valid,
-            timezone: model.timezone,
-          }
-        : {};
+      const copy = model ? settingsOf(model) : {};
       const row = {
         ...defaults.settings,
         ...copy,
@@ -74,21 +62,111 @@ export class SplinterRepo {
         persona_messages: false,
       };
       const [ch] = await tx<Challenge[]>`insert into splinter_challenges ${tx(row as Record<string, unknown>)} returning *`;
-      const rules = model
-        ? await tx<Rule[]>`select category, hashtag, kind, points, max_per_day, active from splinter_rules where challenge_id = ${model.id} order by id`
-        : defaults.rules;
-      for (const r of rules) {
-        await tx`insert into splinter_rules (challenge_id, category, hashtag, kind, points, max_per_day, active)
-          values (${ch!.id}, ${r.category}, ${r.hashtag}, ${r.kind}, ${r.points}, ${r.max_per_day}, ${r.active})`;
-      }
-      if (model) {
-        await tx`insert into splinter_foods (challenge_id, name, verdict)
-          select ${ch!.id}, name, verdict from splinter_foods where challenge_id = ${model.id} on conflict do nothing`;
-        await tx`insert into splinter_places (challenge_id, participant_id, name, lat, lng)
-          select ${ch!.id}, null, name, lat, lng from splinter_places where challenge_id = ${model.id} and participant_id is null`;
-      }
+      await copyRulesAndLists(tx, model?.id ?? null, ch!.id, defaults.rules);
       return { ch: ch!, created: true };
     });
+  }
+
+  /** Competição marcada para começar (#iniciarcompeticao), ainda não começou. */
+  async scheduledChallenge(botId: string): Promise<Challenge | null> {
+    const rows = await this.sql<Challenge[]>`
+      select * from splinter_challenges where bot_id = ${botId} and status = 'rascunho' order by starts_on limit 1`;
+    return rows[0] ?? null;
+  }
+
+  /**
+   * #iniciarcompeticao: marca uma competição nova (fica em 'rascunho' até o dia de começar).
+   * Se já havia uma marcada, só troca as datas. A nova copia regras e configurações da última
+   * competição com inscrição pelos admins (ou da última que houver; senão, as padrão).
+   */
+  async scheduleChallenge(
+    botId: string,
+    dates: { name: string; starts_on: string; ends_on: string },
+    defaults: { rules: Omit<Rule, 'id'>[]; settings: Partial<Challenge> },
+  ): Promise<{ ch: Challenge; rescheduled: boolean }> {
+    const old = await this.scheduledChallenge(botId);
+    if (old) {
+      const [ch] = await this.sql<Challenge[]>`
+        update splinter_challenges set name = ${dates.name}, starts_on = ${dates.starts_on}, ends_on = ${dates.ends_on}
+        where id = ${old.id} returning *`;
+      return { ch: ch!, rescheduled: true };
+    }
+    return this.sql.begin(async (tx) => {
+      const [model] = await tx<Challenge[]>`
+        select * from splinter_challenges where bot_id = ${botId} order by open_mode, created_at desc limit 1`;
+      const row = {
+        ...defaults.settings,
+        ...(model ? settingsOf(model) : {}),
+        ...(model && !model.open_mode
+          ? {
+              team_bonus_points: model.team_bonus_points,
+              daily_summary: model.daily_summary,
+              persona_messages: model.persona_messages,
+              persona_interval_h: model.persona_interval_h,
+            }
+          : {}),
+        bot_id: botId,
+        ...dates,
+        status: 'rascunho',
+        open_mode: false,
+      };
+      const [ch] = await tx<Challenge[]>`insert into splinter_challenges ${tx(row as Record<string, unknown>)} returning *`;
+      await copyRulesAndLists(tx, model?.id ?? null, ch!.id, defaults.rules);
+      return { ch: ch!, rescheduled: false };
+    });
+  }
+
+  /**
+   * Começa a competição marcada se o dia chegou: encerra a que estava ativa e traz os inscritos
+   * dela (e os eliminados no #facão; quem saiu com #remover fica de fora). Sem competição ativa,
+   * traz os da última que houve. Devolve nulo se não tinha nada para começar.
+   */
+  async activateScheduled(botId: string, today: string): Promise<{ ch: Challenge; previous: Challenge | null; carried: number } | null> {
+    return this.sql.begin(async (tx) => {
+      const [next] = await tx<Challenge[]>`
+        select * from splinter_challenges where bot_id = ${botId} and status = 'rascunho' and starts_on <= ${today}::date
+        order by starts_on limit 1 for update`;
+      if (!next) return null;
+      const [previous] = await tx<Challenge[]>`
+        select * from splinter_challenges where bot_id = ${botId} and id <> ${next.id} and status <> 'rascunho'
+        order by (status = 'ativo') desc, created_at desc limit 1`;
+      await tx`update splinter_challenges set status = 'encerrado' where bot_id = ${botId} and status = 'ativo'`;
+      const [ch] = await tx<Challenge[]>`update splinter_challenges set status = 'ativo' where id = ${next.id} returning *`;
+      let carried = 0;
+      if (previous) {
+        const rows = await tx`
+          insert into splinter_participants (challenge_id, phone, name, ranking_name)
+          select ${next.id}, phone, name, ranking_name from splinter_participants
+          where challenge_id = ${previous.id} and (active or saida = 'facao')
+          on conflict (challenge_id, phone) do nothing returning id`;
+        carried = rows.length;
+      }
+      return { ch: ch!, previous: previous ?? null, carried };
+    });
+  }
+
+  /** #prorrogar: empurra a data de fim. */
+  async extendChallenge(challengeId: string, days: number): Promise<Challenge> {
+    const [ch] = await this.sql<Challenge[]>`
+      update splinter_challenges set ends_on = ends_on + ${days}::int where id = ${challengeId} returning *`;
+    return ch!;
+  }
+
+  /** Ranking individual com o id de cada participante (para o #facão). */
+  standings(challengeId: string) {
+    return this.sql<{ id: string; name: string; points: number }[]>`
+      select p.id, coalesce(nullif(p.ranking_name, ''), p.name) as name,
+             coalesce(sum(c.points) filter (where c.status = 'valido'), 0)::float8 as points
+      from splinter_participants p
+      left join splinter_checkins c on c.participant_id = p.id
+      where p.challenge_id = ${challengeId} and p.active
+      group by p.id order by points desc, name`;
+  }
+
+  /** Tira da competição sem apagar nada (#remover / #facão). Volta com #inscrever. */
+  async leave(participantIds: string[], why: 'removido' | 'facao'): Promise<void> {
+    if (!participantIds.length) return;
+    await this.sql`update splinter_participants set active = false, saida = ${why} where id = any(${participantIds}::uuid[])`;
   }
 
   async stopChallenge(challengeId: string): Promise<void> {
@@ -281,7 +359,7 @@ export class SplinterRepo {
     const existing = await this.participantByPhone(challengeId, phone);
     if (existing) {
       const [p] = await this.sql<Participant[]>`
-        update splinter_participants set name = ${name}, ranking_name = ${name}, active = true
+        update splinter_participants set name = ${name}, ranking_name = ${name}, active = true, saida = null
         where id = ${existing.id} returning id, phone, name, ranking_name, active, team_id`;
       return p!;
     }
@@ -385,4 +463,36 @@ export class SplinterRepo {
       where c.challenge_id = ${challengeId} and c.status = 'valido' and c.day between ${fromDay} and ${toDay}
       order by c.sent_at`;
   }
+}
+
+/** Configurações que passam de uma competição para a próxima. */
+function settingsOf(model: Challenge): Partial<Challenge> {
+  return {
+    checkin_deadline: model.checkin_deadline,
+    require_location: model.require_location,
+    location_window_min: model.location_window_min,
+    location_radius_m: model.location_radius_m,
+    place_types: model.place_types,
+    max_workouts_week: model.max_workouts_week,
+    ai_photo_check: model.ai_photo_check,
+    require_pose: model.require_pose,
+    confirm_valid: model.confirm_valid,
+    timezone: model.timezone,
+  };
+}
+
+/** Copia categorias, lista de alimentos e locais de treino de todos (ou usa as categorias padrão). */
+async function copyRulesAndLists(tx: postgres.TransactionSql, fromId: string | null, toId: string, defaults: Omit<Rule, 'id'>[]): Promise<void> {
+  const rules = fromId
+    ? await tx<Rule[]>`select category, hashtag, kind, points, max_per_day, active from splinter_rules where challenge_id = ${fromId} order by id`
+    : defaults;
+  for (const r of rules.length ? rules : defaults) {
+    await tx`insert into splinter_rules (challenge_id, category, hashtag, kind, points, max_per_day, active)
+      values (${toId}, ${r.category}, ${r.hashtag}, ${r.kind}, ${r.points}, ${r.max_per_day}, ${r.active})`;
+  }
+  if (!fromId) return;
+  await tx`insert into splinter_foods (challenge_id, name, verdict)
+    select ${toId}, name, verdict from splinter_foods where challenge_id = ${fromId} on conflict do nothing`;
+  await tx`insert into splinter_places (challenge_id, participant_id, name, lat, lng)
+    select ${toId}, null, name, lat, lng from splinter_places where challenge_id = ${fromId} and participant_id is null`;
 }

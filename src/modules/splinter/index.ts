@@ -27,6 +27,7 @@ import { activitiesText, toggleActivities } from './atividades.js';
 import { rememberPhoto, rememberTag, takePhoto, takeTag } from './pendentes.js';
 import { answerReset, askReset, togglePause } from './controle.js';
 import { selfEnroll, toggleCongrats, toggleOpen } from './aberta.js';
+import { answerFacao, askFacao, enroll, extend, remove, startCompetition } from './gestao.js';
 
 export const splinter: BotModule = {
   id: 'splinter',
@@ -45,6 +46,7 @@ export const splinter: BotModule = {
       if (command.type === 'monitorar') return toggleOpen(ctx, repo, msg, command.on);
       if (command.type === 'ficargostoso') return selfEnroll(ctx, repo, msg);
       if (command.type === 'parabens') return toggleCongrats(ctx, repo, msg, command.on);
+      if (command.type === 'iniciar') return startCompetition(ctx, repo, msg, command.args);
       const ch = await repo.currentChallenge(ctx.bot.id);
       if (!ch && command.type === 'regras') return ctx.reply(M.noChallengeRules());
       if (ch) await runCommand(ctx, repo, ch, msg, command);
@@ -295,6 +297,7 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
     case 'reiniciar':
       return askReset(ctx, repo, ch, msg);
     case 'confirmar':
+      if (await answerFacao(ctx, repo, ch, msg, cmd.yes)) return;
       return answerReset(ctx, repo, ch, msg, cmd.yes);
   }
 
@@ -305,6 +308,9 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
     aprovar: 'revisar check-ins',
     recusar: 'revisar check-ins',
     equipe: 'montar equipes',
+    remover: 'remover participantes',
+    prorrogar: 'prorrogar a competição',
+    facao: 'passar o facão',
   };
   if (!what[cmd.type]) return;
   if (!(await ctx.isAdmin(msg.senderPhone))) return ctx.reply(M.onlyAdmin(what[cmd.type]!));
@@ -319,6 +325,12 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
       return review(ctx, repo, ch, msg, cmd.type === 'aprovar', cmd.note);
     case 'equipe':
       return makeTeam(ctx, repo, ch, msg, cmd.name);
+    case 'remover':
+      return remove(ctx, repo, ch, msg);
+    case 'prorrogar':
+      return extend(ctx, repo, ch, cmd.days);
+    case 'facao':
+      return askFacao(ctx, repo, ch, msg, cmd.keep);
   }
 }
 
@@ -370,16 +382,6 @@ async function saveOwnPlace(ctx: BotContext, repo: SplinterRepo, ch: Challenge, 
   await ctx.reply(`📍 ${displayName(participant)}, guardei *${name}* como seu local de treino. Os próximos treinos ali valem direto.`);
 }
 
-async function enroll(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg: InboundMessage, typedName: string) {
-  const name = (typedName || msg.quoted?.text || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  const phone = msg.quoted ? await ctx.contacts.phoneOf(msg.quoted.participant, msg.chatJid) : '';
-  if (name.length < 2 || phone.length < 10) {
-    return ctx.reply('⚠️ Para inscrever, responda à mensagem da pessoa com #inscrever (o nome vem da mensagem dela) ou #inscrever Nome Sobrenome.');
-  }
-  await repo.upsertParticipant(ch.id, phone, name);
-  await ctx.reply(`🐀 Seja bem-vindo ao dojô, *${name}*! Sua inscrição no ${ch.name} está feita. Mande #regras para saber como pontuar.`);
-}
-
 async function listReview(ctx: BotContext, repo: SplinterRepo, ch: Challenge) {
   const rows = await repo.inReview(ch.id);
   if (!rows.length) return ctx.reply('✅ Nenhum check-in em revisão. O dojô está em ordem.');
@@ -419,7 +421,7 @@ async function makeTeam(ctx: BotContext, repo: SplinterRepo, ch: Challenge, msg:
     if (p && !members.some((m) => samePhone(m.phone, p.phone))) members.push(p);
     else if (!p) missing.push(phone ? `+${phone}` : 'uma pessoa marcada');
   }
-  if (missing.length) return ctx.reply(`⚠️ Não encontrei: ${missing.join(', ')}. Inscreva antes com #inscrever.`);
+  if (missing.length) return ctx.reply(`⚠️ Não encontrei: ${missing.join(', ')}. Inscreva antes com #inscrever @pessoa.`);
 
   const { team, before } = await repo.setTeam(ch.id, name, members.map((m) => m.id));
   const moves = before
