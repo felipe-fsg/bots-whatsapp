@@ -107,6 +107,7 @@ export function rulesText(ch: Challenge, rules: Rule[]): string {
     L.push('', '🥗 *Alimentação*');
     L.push(`• A IA confere a foto do ${food.hashtag}. Fritura, embutidos (linguiça, bacon, salsicha) e ultraprocessados não valem ponto.`);
     L.push('• Na dúvida, pergunte antes: ? seguido do alimento. Ex.: ?tapioca');
+    L.push('• #saudaveis - mostra a lista de alimentos dos admins (ela vale mais que a IA)');
   }
   if (pose) {
     L.push('', '🤸 *Pose do dia*');
@@ -172,6 +173,7 @@ export function fitnessCommands(ch: Challenge | null): string[] {
   }
   if (!open) L.push('• #equipe Nome da Equipe @pessoa1 @pessoa2 - monta ou troca uma equipe');
   L.push('• #posedodia - mande a foto da pose do dia com essa hashtag (pode escrever o nome da pose junto)');
+  L.push('• #saudavel alimento - o alimento passa a contar como saudável no #comida (vários: #saudavel tapioca, cuscuz). #naosaudavel alimento faz o contrário; #saudaveis mostra a lista');
   L.push('• #pendentes - lista os check-ins em revisão');
   L.push('• #aprovar - responda à foto do check-in para aprovar');
   L.push('• #recusar motivo - responda à foto do check-in para recusar. Ex.: #recusar foto sem a pose');

@@ -16,6 +16,8 @@ NÃO SAUDÁVEIS: ${list(foods, 'nao_saudavel')}
 SAUDÁVEIS: ${list(foods, 'saudavel')}
 
 Regras:
+- Alimentos da lista SAUDÁVEIS dos admins são saudáveis, mesmo que você ache o contrário: nunca recuse um prato por causa deles.
+- Alimentos da lista NÃO SAUDÁVEIS dos admins não são saudáveis, mesmo que você ache o contrário.
 - Se aparecer claramente um item não saudável como parte relevante do prato, responda NAO_SAUDAVEL.
 - Se a foto não mostrar comida, ou não der para identificar os alimentos, responda DUVIDA.
 - Se o prato for composto principalmente de alimentos saudáveis, responda SAUDAVEL.

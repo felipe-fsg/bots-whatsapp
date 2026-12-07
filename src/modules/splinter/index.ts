@@ -28,6 +28,7 @@ import { activitiesText, toggleActivities } from './atividades.js';
 import { rememberPhoto, rememberTag, takePhoto, takeTag } from './pendentes.js';
 import { answerReset, askReset, togglePause } from './controle.js';
 import { selfEnroll, toggleCongrats, toggleOpen } from './aberta.js';
+import { listFoods, setFoods } from './alimentos.js';
 import { answerFacao, askFacao, enroll, extend, remove, startCompetition } from './gestao.js';
 
 export const splinter: BotModule = {
@@ -47,6 +48,8 @@ export const splinter: BotModule = {
       if (command.type === 'monitorar') return toggleOpen(ctx, repo, msg, command.on);
       if (command.type === 'ficargostoso') return selfEnroll(ctx, repo, msg);
       if (command.type === 'parabens') return toggleCongrats(ctx, repo, msg, command.on);
+      if (command.type === 'definiralimento') return setFoods(ctx, repo, msg, command.verdict, command.names);
+      if (command.type === 'alimentos') return listFoods(ctx, repo);
       if (command.type === 'iniciar') return startCompetition(ctx, repo, msg, command.args);
       let ch = await repo.currentChallenge(ctx.bot.id);
       // com a competição aberta rolando e uma de verdade marcada, #inscrever e #remover valem para a marcada
