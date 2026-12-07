@@ -519,6 +519,86 @@ describe('#superban', () => {
   });
 });
 
+describe('#superban pelo número', () => {
+  it('entende o número em vários formatos', async () => {
+    const { typedJid } = await import('../src/features/superban/index.js');
+    expect(typedJid('#superban 11 99999-8888')).toBe('5511999998888@s.whatsapp.net');
+    expect(typedJid('#superban +55 (11) 99999-8888')).toBe('5511999998888@s.whatsapp.net');
+    expect(typedJid('#superban 011999998888')).toBe('5511999998888@s.whatsapp.net');
+    expect(typedJid('#superban 5511999998888')).toBe('5511999998888@s.whatsapp.net');
+    expect(typedJid('#superban')).toBeUndefined();
+    expect(typedJid('#superban 1234')).toBeUndefined();
+  });
+
+  it('no grupo dos admins, tira pelo número quem nem está no grupo', async () => {
+    w = await world();
+    await w.sql`update wa_connections set own_phone = ${BOT}`;
+    w.runtime.invalidate();
+    const m = (phone: string, admin = false) => ({ jid: `${phone}@s.whatsapp.net`, phone, admin });
+    const groups = [
+      { jid: GROUP, name: 'Admins', isParent: false, isAnnounce: false, members: [m(ADMIN), m(BOT, true)] },
+      { jid: 'trilhas@g.us', name: 'Trilhas', isParent: false, isAnnounce: false, members: [m(BRUNO), m(BOT, true)] },
+    ];
+    const removed: [string, string][] = [];
+    Object.assign(w.wa, {
+      communityGroups: async () => ({ parentJid: 'com@g.us', name: 'Turma', groups }),
+      removeParticipant: async (chat: string, jid: string) => {
+        removed.push([chat, jid]);
+        const g = groups.find((x) => x.jid === chat)!;
+        g.members = g.members.filter((x) => x.jid !== jid);
+      },
+    });
+    w.wa.members = groups[0]!.members;
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:00:00Z', text: '#superban +55 11 92222-2222' });
+    expect(removed).toEqual([['trilhas@g.us', `${BRUNO}@s.whatsapp.net`]]);
+    expect(w.wa.last()).toContain('removido(a) de 1 grupo da comunidade *Turma*');
+  });
+});
+
+describe('#superban respondendo à lista do #semgrupo', () => {
+  it('acha os números na mensagem do bot, pede #sim e bane todos', async () => {
+    const { phonesInText } = await import('../src/features/superban/index.js');
+    expect(phonesInText('• *Ana* (+55 11 91111-1111)\n• +55 75 9208-2805\nParaty - 29/01/2027')).toEqual(['5511911111111', '557592082805']);
+
+    w = await world();
+    await w.sql`update wa_connections set own_phone = ${BOT}`;
+    w.runtime.invalidate();
+    const m = (phone: string, admin = false) => ({ jid: `${phone}@s.whatsapp.net`, phone, admin });
+    const groups = [
+      { jid: GROUP, name: 'Admins', isParent: false, isAnnounce: false, members: [m(ADMIN), m(BOT, true)] },
+      { jid: 'trilhas@g.us', name: 'Trilhas', isParent: false, isAnnounce: false, members: [m(BRUNO), m(BOT, true)] },
+      { jid: 'avisos@g.us', name: 'Turma', isParent: false, isAnnounce: true, members: [m(ANA), m(BRUNO), m(BOT, true)] },
+    ];
+    const removed: [string, string][] = [];
+    Object.assign(w.wa, {
+      communityGroups: async () => ({ parentJid: 'com@g.us', name: 'Turma', groups }),
+      removeParticipant: async (chat: string, jid: string) => {
+        removed.push([chat, jid]);
+        for (const g of groups) if (chat === 'com@g.us' || g.jid === chat) g.members = g.members.filter((x) => x.jid !== jid);
+      },
+    });
+    w.wa.members = groups[0]!.members;
+    const lista = `🏘️ Na comunidade *Turma*, mas em nenhum grupo* (3):\n• *Ana* (+55 11 91111-1111)\n• +55 11 92222-2222\n• Felipe (+55 11 90000-0001)`;
+    const quoted = { id: 'B1', participant: `${BOT}@s.whatsapp.net`, text: lista };
+
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:00:00Z', text: '#superban', quoted });
+    expect(w.wa.last()).toContain('Superban em 3 pessoa(s)');
+    expect(w.wa.last()).toContain('Responda #sim');
+    expect(removed).toEqual([]);
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:01:00Z', text: '#sim' });
+    expect(removed.map((r) => r[0])).toEqual(['com@g.us', 'avisos@g.us', 'trilhas@g.us', 'com@g.us', 'avisos@g.us']);
+    const r = w.wa.last();
+    expect(r).toContain('*Superban* na comunidade *Turma*');
+    expect(r).toContain('Não mexi:');
+    expect(r).toContain('é admin do bot');
+    expect(groups[2]!.members.map((x) => x.phone)).toEqual([BOT]);
+
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:02:00Z', text: '#superban', quoted });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:03:00Z', text: '#não' });
+    expect(w.wa.last()).toContain('Superban cancelado');
+  });
+});
+
 describe('#semgrupo / #removersemgrupo', () => {
   const m = (phone: string, admin = false) => ({ jid: `${phone}@s.whatsapp.net`, phone, admin });
   const DANI = '5511944444444';
