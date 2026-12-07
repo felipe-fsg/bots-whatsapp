@@ -80,6 +80,18 @@ export interface WhatsAppProvider extends WhatsAppSender {
    * (announceJid null se o número do bot não enxerga esse grupo). null se o grupo não é de comunidade.
    */
   communityOf?(chatJid: string, ownPhone?: string): Promise<CommunityInfo | null>;
+  /**
+   * Todos os grupos da mesma Comunidade do WhatsApp que o número do bot enxerga (inclusive este, o de avisos
+   * e a própria comunidade, quando a lista traz), com os membros de cada um. null se o grupo não é de comunidade.
+   * `fresh` ignora a lista guardada (para conferir depois de remover alguém).
+   */
+  communityGroups?(chatJid: string, fresh?: boolean): Promise<CommunityGroups | null>;
+}
+
+export interface CommunityGroups {
+  parentJid: string;
+  name?: string;
+  groups: { jid: string; name?: string; isParent: boolean; isAnnounce: boolean; members: GroupMember[] }[];
 }
 
 export interface CommunityInfo {
