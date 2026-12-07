@@ -63,7 +63,7 @@ function removeIds(m: GroupMember, t: Target): string[] {
   return [...new Set(list.filter(Boolean).map((j) => j.replace(/:\d+(?=@)/, '')))];
 }
 
-async function removeFrom(ctx: BotContext, chatJid: string, ids: string[]): Promise<boolean> {
+export async function removeFrom(ctx: BotContext, chatJid: string, ids: string[]): Promise<boolean> {
   for (const id of ids) {
     try {
       await ctx.wa.removeParticipant!(chatJid, id);

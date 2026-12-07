@@ -518,3 +518,89 @@ describe('#superban', () => {
     expect(r).toContain('Como sou admin da comunidade');
   });
 });
+
+describe('#semgrupo / #removersemgrupo', () => {
+  const m = (phone: string, admin = false) => ({ jid: `${phone}@s.whatsapp.net`, phone, admin });
+  const DANI = '5511944444444';
+  const EDU = '5511966666666';
+
+  it('lista quem está na comunidade sem grupo e remove depois do #sim', async () => {
+    w = await world();
+    await w.sql`update wa_connections set own_phone = ${BOT}`;
+    await w.sql`insert into wa_contacts (connection_id, lid, phone) values (${w.connectionId}, '444@lid', ${DANI})`;
+    w.runtime.invalidate();
+    const groups = [
+      { jid: GROUP, name: 'Rolês', isParent: false, isAnnounce: false, members: [m(ADMIN), m(ANA), m(BOT)] },
+      { jid: 'trilhas@g.us', name: 'Trilhas', isParent: false, isAnnounce: false, members: [{ jid: '222@lid', lid: '222@lid', phone: '222' }] },
+      {
+        jid: 'avisos@g.us',
+        name: 'Turma',
+        isParent: false,
+        isAnnounce: true,
+        // o grupo de avisos mostra só LID: Ana pelo telefone, Bruno = 222 (está em Trilhas), Dani = 444 (conhecido), 999 desconhecido
+        members: [m(ADMIN), m(ANA), m(BOT, true), m(CAIO, true), { jid: '222@lid', lid: '222@lid', phone: '222' }, { jid: '444@lid', lid: '444@lid', phone: '444' }, m(EDU)],
+      },
+      { jid: 'com@g.us', name: 'Turma', isParent: true, isAnnounce: false, members: [] },
+    ];
+    const removed: [string, string][] = [];
+    Object.assign(w.wa, {
+      communityGroups: async () => ({ parentJid: 'com@g.us', name: 'Turma', groups }),
+      removeParticipant: async (chat: string, jid: string) => {
+        removed.push([chat, jid]);
+        if (chat === 'com@g.us') groups[2]!.members = groups[2]!.members.filter((x) => x.jid !== jid && `${x.lid}` !== jid && `${x.phone}@s.whatsapp.net` !== jid.replace(/@lid$/, '@x'));
+      },
+    });
+    w.wa.members = groups[0]!.members;
+
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T15:00:00Z', text: '#semgrupo' });
+    expect(w.wa.last()).toContain('Só os admins');
+
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:01:00Z', text: '#sem grupo' });
+    let r = w.wa.last();
+    expect(r).toContain('mas em nenhum grupo* (2)');
+    expect(r).toContain('+55 11 94444-4444');
+    expect(r).toContain('+55 11 96666-6666');
+    expect(r).not.toContain('91111'); // Ana está em Rolês
+    expect(r).not.toContain('93333'); // admin
+    expect(r).toContain('Conferi 2 grupos: *Rolês*, *Trilhas*');
+    expect(removed).toEqual([]);
+
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:02:00Z', text: '#removersemgrupo' });
+    expect(w.wa.last()).toContain('Responda #sim');
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T15:03:00Z', text: '#sim' });
+    expect(w.wa.last()).toContain('Só o admin que mandou');
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:04:00Z', text: '#sim' });
+    expect(removed).toEqual([
+      ['com@g.us', `${DANI}@s.whatsapp.net`],
+      ['com@g.us', `${EDU}@s.whatsapp.net`],
+    ]);
+    r = w.wa.last();
+    expect(r).toContain('Tirei 1 pessoa(s)');
+    expect(r).toContain('O WhatsApp não tirou estas');
+    expect(r).toContain('94444-4444'); // na lista nova ainda aparece pelo LID
+
+    // #sim sem pedido pendente: não responde nada
+    w.wa.clear();
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:05:00Z', text: '#sim' });
+    expect(w.wa.sent).toHaveLength(0);
+  });
+
+  it('#não cancela e sem ser admin da comunidade não remove', async () => {
+    w = await world();
+    await w.sql`update wa_connections set own_phone = ${BOT}`;
+    w.runtime.invalidate();
+    const groups = [
+      { jid: GROUP, name: 'Rolês', isParent: false, isAnnounce: false, members: [m(ADMIN), m(BOT)] },
+      { jid: 'avisos@g.us', name: 'Turma', isParent: false, isAnnounce: true, members: [m(ADMIN), m(BOT), m(EDU)] },
+    ];
+    const removed: string[] = [];
+    Object.assign(w.wa, { communityGroups: async () => ({ parentJid: 'com@g.us', groups }), removeParticipant: async (_c: string, j: string) => void removed.push(j) });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:00:00Z', text: '#removersemgrupo' });
+    expect(w.wa.last()).toContain('precisa ser *admin da comunidade*');
+    groups[1]!.members[1] = m(BOT, true);
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:01:00Z', text: '#removersemgrupo' });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:02:00Z', text: '#não' });
+    expect(w.wa.last()).toContain('cancelada');
+    expect(removed).toEqual([]);
+  });
+});
