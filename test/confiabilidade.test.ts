@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { AvisaClient } from '../src/core/whatsapp/avisa.js';
-import { world, type World } from './helpers.js';
+import { parseWhatsmeowEvent } from '../src/core/whatsapp/whatsmeow.js';
+import { event, world, type World } from './helpers.js';
 
 describe('AvisaClient tenta de novo', () => {
   it('repete quando a AvisaAPI responde 5xx ou a conexão cai, e desiste depois de 3 tentativas', async () => {
@@ -61,5 +62,29 @@ describe('comando que quebra no meio', () => {
     };
     await w.send({ phone: '5511911111111', at: '2026-11-09T10:00:00Z', text: '#Ranking' });
     expect(w.wa.last()).toContain('Não consegui processar o *#ranking* agora');
+  });
+});
+
+describe('chave do grupo chega antes da mensagem com o mesmo ID', () => {
+  let w: World;
+  afterEach(async () => {
+    await w?.sql.end();
+  });
+
+  it('não descarta a mensagem de verdade como repetida', async () => {
+    const ev = event({ phone: '5511911111111', at: '2026-11-09T10:00:00Z', text: '#ranking', id: 'SKDM1' });
+    const soChave = structuredClone(ev);
+    soChave.event.Message = { senderKeyDistributionMessage: { groupID: 'x' }, messageContextInfo: {} } as never;
+    expect(parseWhatsmeowEvent(soChave)).toBeNull();
+
+    w = await world();
+    const conn = w.connectionId;
+    // mesmo que uma casca vazia ocupe o ID antes, a mensagem com texto ainda é tratada
+    const vazio = parseWhatsmeowEvent({ event: { ...soChave.event, Message: { algoNovo: {} } } })!;
+    expect(vazio.type).toBe('other');
+    await w.runtime.handle(conn, vazio);
+    await w.runtime.handle(conn, parseWhatsmeowEvent(ev)!);
+    await w.runtime.idle();
+    expect(w.wa.last()).toContain('Ranking');
   });
 });
