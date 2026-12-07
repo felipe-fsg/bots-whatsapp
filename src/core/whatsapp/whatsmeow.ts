@@ -65,6 +65,11 @@ export function parseWhatsmeowEvent(raw: Json, image?: { data: Buffer; mime: str
   if (!info?.ID || !info?.Chat) return null;
 
   let m = unwrap(ev.Message);
+  // Só a chave de criptografia do grupo, sem conteúdo: o WhatsApp manda isso com o MESMO ID logo
+  // antes da mensagem de verdade (a primeira vez que alguém escreve com uma chave nova).
+  // Não é mensagem: se fosse tratada, ocupava o ID e a mensagem real era descartada como repetida.
+  if (isKeyOnly(m) && !isKeyOnly(unwrap(ev.RawMessage)) && ev.RawMessage) m = unwrap(ev.RawMessage);
+  if (isKeyOnly(m)) return null;
   // Legenda editada depois do envio: vem como protocolMessage com a mensagem nova e o ID da original.
   const proto = m.protocolMessage ?? unwrap(ev.RawMessage).protocolMessage;
   const edited = proto?.editedMessage ? unwrap(proto.editedMessage) : null;
@@ -171,4 +176,10 @@ function parseGroupJoin(ev: Json): InboundMessage | null {
 function validDate(v: unknown): Date {
   const d = new Date(String(v ?? ''));
   return Number.isNaN(d.getTime()) ? new Date() : d;
+}
+
+/** Mensagem que só traz a chave do grupo (senderKeyDistributionMessage), sem nada para mostrar. */
+function isKeyOnly(m: Json): boolean {
+  const keys = Object.keys(m ?? {}).filter((k) => m[k] !== null && m[k] !== undefined);
+  return keys.includes('senderKeyDistributionMessage') && keys.every((k) => k === 'senderKeyDistributionMessage' || k === 'messageContextInfo');
 }

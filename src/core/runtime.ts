@@ -274,8 +274,11 @@ export class Runtime {
     }
     if (msg.fromMe && !msg.senderPhone && conn.own_phone) msg.senderPhone = conn.own_phone;
 
+    // Mensagens sem conteúdo útil (tipo desconhecido) ficam numa chave separada: se o WhatsApp mandar
+    // primeiro uma "casca" vazia e depois a mensagem de verdade com o mesmo ID, a de verdade não se perde.
+    const dedupeId = msg.type === 'other' ? `other:${msg.id}` : msg.id;
     const fresh = await this.deps.sql`
-      insert into processed_messages (provider_msg_id, bot_id) values (${msg.id}, ${row.id})
+      insert into processed_messages (provider_msg_id, bot_id) values (${dedupeId}, ${row.id})
       on conflict do nothing returning provider_msg_id`;
     if (fresh.length === 0) {
       if (command) this.deps.log.info({ bot: row.name, command, messageId: msg.id }, 'mensagem repetida: ignorada');

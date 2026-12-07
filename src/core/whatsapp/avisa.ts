@@ -12,9 +12,10 @@ export class AvisaClient implements WhatsAppProvider {
   ) {}
 
   /**
-   * Chama a AvisaAPI. Se a conexão cair ou a AvisaAPI responder 429/5xx, tenta
+   * Chama a AvisaAPI. Se a conexão cair ou a AvisaAPI responder 5xx, tenta
    * de novo mais 2 vezes (2 s e 5 s depois). Não repete quando estoura o tempo
-   * limite, porque a mensagem pode ter saído e iria duplicada.
+   * limite (a mensagem pode ter saído e iria duplicada) nem quando o WhatsApp
+   * pede para diminuir as consultas (429 / rate-overlimit).
    */
   private async call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
     const waits = this.retryWaits;
@@ -35,7 +36,9 @@ export class AvisaClient implements WhatsAppProvider {
       }
       const text = await res.text();
       if (!res.ok) {
-        if ((res.status === 429 || res.status >= 500) && attempt < waits.length) {
+        // "rate-overlimit" é o WhatsApp pedindo para diminuir: repetir só piora (e pode travar o número).
+        const rateLimited = res.status === 429 || /429|rate-overlimit/i.test(text);
+        if (!rateLimited && res.status >= 500 && attempt < waits.length) {
           await sleep(waits[attempt]!);
           continue;
         }
