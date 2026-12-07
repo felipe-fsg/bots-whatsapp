@@ -43,7 +43,7 @@ export function helpText(mascot: string): string {
     '• #promover @pessoa / #demover @pessoa - dá ou tira a função de admin do bot (#admins lista)',
     '• #suporte + o problema ou a melhoria - manda o pedido para a equipe do bot resolver',
     '• #ban - respondendo à mensagem de alguém, tira a pessoa do grupo',
-    '• #superban - respondendo à mensagem de alguém, marcando com @ ou com o número (#superban 11 99999-8888, bom para usar no grupo dos admins da comunidade sem expor a pessoa), tira a pessoa de todos os grupos da Comunidade do WhatsApp em que o bot é admin (de todos, se o bot for admin da comunidade)',
+    '• #superban - respondendo à mensagem de alguém, marcando com @ ou com o número (#superban 11 99999-8888, bom para usar no grupo dos admins da comunidade sem expor a pessoa; respondendo à lista do #semgrupo, bane todos com #sim), tira a pessoa de todos os grupos da Comunidade do WhatsApp em que o bot é admin (de todos, se o bot for admin da comunidade)',
     '• #semgrupo - lista quem está na Comunidade do WhatsApp mas não entrou em nenhum grupo dela; #removersemgrupo tira essas pessoas da comunidade (pede #sim; o bot precisa ser admin da comunidade e estar em todos os grupos)',
     '• #fechargrupo / #abrirgrupo - só admins mandam mensagens / libera para todos',
     '• #ativarBAN / #desativarBAN - aviso semanal de quem está sumido há 7 dias (sai do grupo depois do 3º aviso)',

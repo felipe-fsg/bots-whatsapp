@@ -90,141 +90,266 @@ export async function removeFrom(ctx: BotContext, chatJid: string, ids: string[]
 const groupLabel = (g: { name?: string; isParent: boolean; isAnnounce: boolean }) =>
   g.isParent ? `a comunidade${g.name ? ` *${g.name}*` : ''}` : g.isAnnounce ? `o grupo de avisos${g.name ? ` (*${g.name}*)` : ''}` : g.name ? `*${g.name}*` : 'um grupo sem nome';
 
-async function superban(ctx: BotContext, msg: InboundMessage): Promise<void> {
-  const t = await target(ctx, msg);
-  if (!t) return ctx.reply('🚫 Use #superban *respondendo* (citando) a mensagem de quem vai sair de todos os grupos da comunidade, marcando a pessoa com @ ou com o número dela (ex.: #superban 11 99999-8888). Com o número, dá para mandar no grupo dos admins, sem expor a pessoa.');
-  const me = await ownPhone(ctx);
-  if (t.phone && me && samePhone(t.phone, me)) return ctx.reply('🚫 Não posso tirar a mim mesmo dos grupos. 😅');
-  if (t.phone && (await ctx.isAdmin(t.phone))) return ctx.reply('🚫 Essa pessoa é admin do bot. Use #demover antes, se for o caso.');
-  const who = t.phone ? `*${(await ctx.nameOf(t.phone)) || prettyPhone(t.phone)}*` : 'essa pessoa';
+interface BanResult {
+  t: Target;
+  who: string;
+  /** jid do grupo -> nome, onde o WhatsApp aceitou a remoção (falta conferir) */
+  tried: Map<string, string>;
+  removed: string[];
+  botNotAdmin: Map<string, string>;
+  failed: string[];
+  targetAdmin: string[];
+  unverified: string[];
+  parentOk: boolean;
+}
 
+async function loadCommunity(ctx: BotContext, chatJid: string): Promise<CommunityGroups | string> {
   if (typeof ctx.wa.communityGroups !== 'function' || !ctx.wa.removeParticipant) {
-    return ctx.reply('🤔 Por aqui não consigo ver os grupos da comunidade. Use #ban em cada grupo.');
+    return '🤔 Por aqui não consigo ver os grupos da comunidade. Use #ban em cada grupo.';
   }
-  let community: CommunityGroups | null;
   try {
-    community = await ctx.wa.communityGroups(msg.chatJid);
+    const c = await ctx.wa.communityGroups(chatJid);
+    if (c) return c;
+    return '🏘️ Este grupo *não faz parte* de uma Comunidade do WhatsApp (ou o WhatsApp não informou). Para tirar só daqui, use #ban. Para usar o #superban pelo grupo dos admins, esse grupo precisa estar dentro da mesma comunidade.';
   } catch (err) {
     ctx.log.warn({ err: String(err) }, 'superban: falhou a lista de grupos');
-    return ctx.reply('🤔 Não consegui consultar os grupos no WhatsApp agora. Tente de novo em alguns minutos (ou use #ban aqui).');
+    return '🤔 Não consegui consultar os grupos no WhatsApp agora. Tente de novo em alguns minutos (ou use #ban aqui).';
   }
-  if (!community) {
-    return ctx.reply('🏘️ Este grupo *não faz parte* de uma Comunidade do WhatsApp (ou o WhatsApp não informou). Para tirar só daqui, use #ban. Para usar o #superban pelo grupo dos admins, esse grupo precisa estar dentro da mesma comunidade.');
-  }
+}
 
+/** Motivo para não banir (o próprio bot, admin do bot), ou null se pode. */
+async function blocked(ctx: BotContext, t: Target, me: string): Promise<string | null> {
+  if (t.phone && me && samePhone(t.phone, me)) return 'é o próprio bot';
+  if (t.phone && (await ctx.isAdmin(t.phone))) return 'é admin do bot (use #demover antes, se for o caso)';
+  return null;
+}
+
+/** Tira a pessoa dos grupos da comunidade (sem conferir: veja verify). */
+async function banOne(ctx: BotContext, t: Target, community: CommunityGroups, me: string): Promise<BanResult> {
   learnLids(t, community);
-  const removed: string[] = [];
-  const botNotAdmin = new Map<string, string>();
-  const failed: string[] = [];
-  const targetAdmin: string[] = [];
-  const tried = new Map<string, string>();
-  const unverified: string[] = [];
+  const r: BanResult = {
+    t,
+    who: t.phone ? `*${(await ctx.nameOf(t.phone)) || prettyPhone(t.phone)}*` : 'essa pessoa',
+    tried: new Map(),
+    removed: [],
+    botNotAdmin: new Map(),
+    failed: [],
+    targetAdmin: [],
+    unverified: [],
+    parentOk: false,
+  };
   const isBot = (m: GroupMember) => !!me && !!m.phone && samePhone(m.phone, me);
   // admin da comunidade = admin da própria comunidade ou do grupo de avisos (o WhatsApp põe os mesmos admins nos dois)
   const communityAdmin = community.groups.some((g) => (g.isParent || g.isAnnounce) && g.members.some((m) => isBot(m) && m.admin));
   // o grupo de avisos vai depois da comunidade (tirar da comunidade pode já tirar de lá)
-  const groups = community.groups.filter((g) => !g.isParent && !g.isAnnounce);
-  for (const g of groups) {
+  for (const g of community.groups.filter((x) => !x.isParent && !x.isAnnounce)) {
     const member = g.members.find((m) => isTarget(m, t));
     if (!member) continue;
     const label = groupLabel(g);
     if (!g.members.find(isBot)?.admin) {
-      botNotAdmin.set(g.jid, label);
+      r.botNotAdmin.set(g.jid, label);
       continue;
     }
     if (member.admin) {
-      targetAdmin.push(label);
+      r.targetAdmin.push(label);
       continue;
     }
-    if (await removeFrom(ctx, g.jid, removeIds(member, t))) tried.set(g.jid, label);
-    else failed.push(label);
+    if (await removeFrom(ctx, g.jid, removeIds(member, t))) r.tried.set(g.jid, label);
+    else r.failed.push(label);
   }
   // Sendo admin da comunidade, tira também da comunidade: o WhatsApp tira a pessoa da comunidade e de todos os grupos
   // dela, inclusive os em que o bot não está ou não é admin.
-  let parentOk = false;
   if (communityAdmin) {
     const parent = community.groups.find((g) => g.isParent);
     const member = parent?.members.find((m) => isTarget(m, t)) ?? { jid: t.jid, phone: t.phone };
-    parentOk = await removeFrom(ctx, community.parentJid, removeIds(member, t));
+    r.parentOk = await removeFrom(ctx, community.parentJid, removeIds(member, t));
   }
   // Grupo de avisos: o WhatsApp nem sempre tira de lá junto com a comunidade, então tira direto. Lá a lista costuma
-  // mostrar só o LID; se a pessoa não aparecer, tenta mesmo assim (a conferência abaixo diz se saiu).
+  // mostrar só o LID; se a pessoa não aparecer, tenta mesmo assim (a conferência diz se saiu).
   const announce = community.groups.find((g) => g.isAnnounce);
   if (announce && (communityAdmin || announce.members.find(isBot)?.admin)) {
     const label = groupLabel(announce);
     const member = announce.members.find((m) => isTarget(m, t));
-    if (member?.admin) targetAdmin.push(label);
+    if (member?.admin) r.targetAdmin.push(label);
     else if (member || t.phone || t.lids.length) {
       const ok = await removeFrom(ctx, announce.jid, removeIds(member ?? { jid: t.jid, phone: t.phone }, t));
-      if (ok && member) tried.set(announce.jid, label);
-      else if (ok) unverified.push(label);
-      else if (member) failed.push(label);
+      if (ok && member) r.tried.set(announce.jid, label);
+      else if (ok) r.unverified.push(label);
+      else if (member) r.failed.push(label);
       else ctx.log.info({ grupo: announce.jid }, 'superban: pessoa não aparece no grupo de avisos e a remoção lá foi recusada');
     }
-  } else if (announce?.members.some((m) => isTarget(m, t))) botNotAdmin.set(announce.jid, groupLabel(announce));
+  } else if (announce?.members.some((m) => isTarget(m, t))) r.botNotAdmin.set(announce.jid, groupLabel(announce));
+  return r;
+}
 
-  // confere numa lista nova (a AvisaAPI às vezes diz que tirou sem tirar); uma consulta só, para não levar 429
-  if (tried.size || parentOk) {
-    let after: CommunityGroups | null = null;
-    try {
-      after = await ctx.wa.communityGroups(msg.chatJid, true);
-    } catch (err) {
-      ctx.log.warn({ err: String(err) }, 'superban: não consegui conferir as remoções');
-    }
+/** Confere numa lista nova (a AvisaAPI às vezes diz que tirou sem tirar). Uma consulta só para todos, para não levar 429. */
+async function verify(ctx: BotContext, chatJid: string, results: BanResult[]): Promise<void> {
+  if (!results.some((r) => r.tried.size || r.parentOk)) return;
+  let after: CommunityGroups | null = null;
+  try {
+    after = await ctx.wa.communityGroups!(chatJid, true);
+  } catch (err) {
+    ctx.log.warn({ err: String(err) }, 'superban: não consegui conferir as remoções');
+  }
+  for (const r of results) {
     const gone = (jid: string) => {
       const g = after?.groups.find((x) => x.jid === jid);
-      return g ? !g.members.some((m) => isTarget(m, t)) : !!after; // grupo sumiu da lista: a pessoa saiu (ou o bot)
+      return g ? !g.members.some((m) => isTarget(m, r.t)) : !!after; // grupo sumiu da lista: a pessoa saiu (ou o bot)
     };
-    for (const [jid, label] of tried) {
-      if (gone(jid) || !after) removed.push(label);
-      else failed.push(label);
+    for (const [jid, label] of r.tried) {
+      if (gone(jid) || !after) r.removed.push(label);
+      else r.failed.push(label);
     }
-    if (parentOk && after) {
-      for (const [jid, label] of [...botNotAdmin]) {
+    if (r.parentOk && after) {
+      for (const [jid, label] of [...r.botNotAdmin]) {
         if (gone(jid)) {
-          removed.push(label);
-          botNotAdmin.delete(jid);
+          r.removed.push(label);
+          r.botNotAdmin.delete(jid);
         }
       }
     }
+    ctx.log.info({ alvo: r.t.phone || r.t.jid, removidos: r.removed.length, semAdmin: r.botNotAdmin.size, comunidade: r.parentOk, falhas: r.failed.length }, 'superban');
   }
-  ctx.log.info({ alvo: t.phone || t.jid, removidos: removed.length, semAdmin: botNotAdmin.size, comunidade: parentOk, falhas: failed.length }, 'superban');
+}
 
+function describe(r: BanResult, community: CommunityGroups, full: boolean): string[] {
   const L: string[] = [];
-  const subRemoved = removed;
-  const fromParent = parentOk;
   const cname = community.name ? ` *${community.name}*` : '';
-  if (removed.length) {
-    L.push(`🚫 *Superban*: ${who} foi removido(a) de ${subRemoved.length} grupo${subRemoved.length === 1 ? '' : 's'} da comunidade${cname}${fromParent ? ' e da própria comunidade' : ''}.`);
-    if (subRemoved.length) L.push(subRemoved.map((l) => `• ${l}`).join('\n'));
-  } else if (fromParent) {
-    L.push(`🚫 *Superban*: tirei ${who} da comunidade${cname}.`);
-  } else if (!botNotAdmin.size && !failed.length && !targetAdmin.length) {
-    L.push(`🤷 Não achei ${who} em nenhum grupo da comunidade que eu enxergo.`);
+  const n = r.removed.length;
+  if (n) {
+    L.push(`🚫 ${full ? '*Superban*: ' : ''}${r.who} foi removido(a) de ${n} grupo${n === 1 ? '' : 's'} da comunidade${full ? cname : ''}${r.parentOk ? ' e da própria comunidade' : ''}${full ? '.' : ''}`);
+    if (full) L.push(r.removed.map((l) => `• ${l}`).join('\n'));
+  } else if (r.parentOk) {
+    L.push(`🚫 ${full ? '*Superban*: tirei' : 'Tirei'} ${r.who} da comunidade${full ? `${cname}.` : ''}`);
+  } else if (!r.botNotAdmin.size && !r.failed.length && !r.targetAdmin.length) {
+    L.push(`🤷 Não achei ${r.who} em nenhum grupo da comunidade que eu enxergo.`);
   } else {
-    L.push(`🛡️ Não consegui remover ${who} de nenhum grupo da comunidade sozinho.`);
+    L.push(`🛡️ Não consegui remover ${r.who} de nenhum grupo da comunidade sozinho.`);
   }
-  if (botNotAdmin.size) L.push('', '⚠️ Não sou admin destes grupos, então não pude remover (me promovam a admin deles ou da comunidade e mandem #superban de novo, ou removam pelo WhatsApp):', [...botNotAdmin.values()].map((l) => `• ${l}`).join('\n'));
-  if (failed.length) L.push('', '⚠️ Tentei, mas o WhatsApp não removeu destes (admins, removam pelo WhatsApp, por favor):', failed.map((l) => `• ${l}`).join('\n'));
-  if (unverified.length) L.push('', `ℹ️ Pedi ao WhatsApp para tirar também d${unverified.join(', ')}, mas lá a lista não mostra a pessoa, então não consigo conferir.`);
-  if (targetAdmin.length) L.push('', '⚠️ A pessoa é admin destes grupos, então não mexi:', targetAdmin.map((l) => `• ${l}`).join('\n'));
-  if (botNotAdmin.size || failed.length || (!removed.length && t.phone)) {
-    if (t.phone) L.push('', `Número: ${prettyPhone(t.phone)}`);
+  const sub = (title: string, items: string[]) => {
+    if (!items.length) return;
+    if (full) L.push('', title, items.map((l) => `• ${l}`).join('\n'));
+    else L.push(`   ${title} ${items.join(', ')}`);
+  };
+  sub(full ? '⚠️ Não sou admin destes grupos, então não pude remover (me promovam a admin deles ou da comunidade e mandem #superban de novo, ou removam pelo WhatsApp):' : '⚠️ não sou admin:', [...r.botNotAdmin.values()]);
+  sub(full ? '⚠️ Tentei, mas o WhatsApp não removeu destes (admins, removam pelo WhatsApp, por favor):' : '⚠️ o WhatsApp não removeu:', r.failed);
+  if (r.unverified.length && full) L.push('', `ℹ️ Pedi ao WhatsApp para tirar também d${r.unverified.join(', ')}, mas lá a lista não mostra a pessoa, então não consigo conferir.`);
+  sub(full ? '⚠️ A pessoa é admin destes grupos, então não mexi:' : '⚠️ é admin em:', r.targetAdmin);
+  if (full && (r.botNotAdmin.size || r.failed.length || !n) && r.t.phone) L.push('', `Número: ${prettyPhone(r.t.phone)}`);
+  return L;
+}
+
+function footer(parentOk: boolean): string {
+  return parentOk
+    ? 'Como sou admin da comunidade, o WhatsApp tira a pessoa também dos grupos em que eu não estou. Confiram por lá, por garantia.'
+    : 'Grupos da comunidade em que eu não estou não aparecem para mim: confiram por lá. (Se eu for admin da comunidade, consigo tirar de todos.)';
+}
+
+async function targetFromPhone(ctx: BotContext, phone: string): Promise<Target> {
+  const lids: string[] = [];
+  const known = await ctx.sql<{ lid: string }[]>`select lid from wa_contacts where connection_id = ${ctx.bot.connectionId} and right(phone, 8) = ${phone.slice(-8)}`.catch(() => []);
+  for (const k of known) if (!lids.includes(digits(k.lid))) lids.push(digits(k.lid));
+  return { jid: `${phone}@s.whatsapp.net`, phone, lids };
+}
+
+/** Números (+55 11 91234-5678 e parecidos) numa mensagem do bot, como a lista do #semgrupo. */
+export function phonesInText(text: string): string[] {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\+\d[\d\s().-]{8,18}\d/g)) {
+    const n = digits(m[0]);
+    if (n.length >= 12 && n.length <= 15 && !out.includes(n)) out.push(n);
   }
-  L.push(
-    '',
-    fromParent
-      ? 'Como sou admin da comunidade, o WhatsApp tira a pessoa também dos grupos em que eu não estou. Confiram por lá, por garantia.'
-      : 'Grupos da comunidade em que eu não estou não aparecem para mim: confiram por lá. (Se eu for admin da comunidade, consigo tirar de todos.)',
+  return out;
+}
+
+const BATCH_TIMEOUT_MIN = 10;
+const batchPending = new Map<string, { by: string; at: number; phones: string[] }>();
+
+async function askBatch(ctx: BotContext, msg: InboundMessage, phones: string[]): Promise<void> {
+  batchPending.set(ctx.bot.id, { by: msg.senderPhone, at: ctx.now().getTime(), phones });
+  const labels = await Promise.all(phones.map(async (p) => `• ${(await ctx.nameOf(p)) ? `*${await ctx.nameOf(p)}* (${prettyPhone(p)})` : prettyPhone(p)}`));
+  await ctx.reply(
+    [
+      `🚨 *Superban em ${phones.length} pessoa(s)* da mensagem que você respondeu:`,
+      labels.join('\n'),
+      '',
+      `Cada uma sai de todos os grupos da comunidade. Confirma? Responda #sim para banir ou #não para cancelar (vale por ${BATCH_TIMEOUT_MIN} minutos).`,
+    ].join('\n'),
   );
+}
+
+async function answerBatch(ctx: BotContext, msg: InboundMessage, yes: boolean): Promise<boolean> {
+  const p = batchPending.get(ctx.bot.id);
+  if (!p) return false;
+  if (ctx.now().getTime() - p.at > BATCH_TIMEOUT_MIN * 60_000) {
+    batchPending.delete(ctx.bot.id);
+    return false; // caducou: deixa o #sim / #não para outras funções
+  }
+  if (!samePhone(p.by, msg.senderPhone)) {
+    await ctx.reply('🛡️ Só o admin que mandou o #superban pode confirmar.');
+    return true;
+  }
+  batchPending.delete(ctx.bot.id);
+  if (!yes) {
+    await ctx.reply('👍 Superban cancelado. Ninguém saiu.');
+    return true;
+  }
+  const community = await loadCommunity(ctx, msg.chatJid);
+  if (typeof community === 'string') {
+    await ctx.reply(community);
+    return true;
+  }
+  const me = await ownPhone(ctx);
+  const results: BanResult[] = [];
+  const skipped: string[] = [];
+  for (const phone of p.phones) {
+    const t = await targetFromPhone(ctx, phone);
+    const why = await blocked(ctx, t, me);
+    if (why) skipped.push(`• ${prettyPhone(phone)}: ${why}`);
+    else results.push(await banOne(ctx, t, community, me));
+  }
+  await verify(ctx, msg.chatJid, results);
+  const cname = community.name ? ` *${community.name}*` : '';
+  const L = [`🚫 *Superban* na comunidade${cname}:`, ...results.flatMap((r) => describe(r, community, false))];
+  if (skipped.length) L.push('', 'Não mexi:', ...skipped);
+  L.push('', footer(results.some((r) => r.parentOk)));
   await ctx.reply(L.join('\n'));
+  return true;
+}
+
+async function superban(ctx: BotContext, msg: InboundMessage): Promise<void> {
+  const me = await ownPhone(ctx);
+  // respondendo a uma mensagem do próprio bot com números (ex.: a lista do #semgrupo): superban em todos, com #sim
+  const q = msg.quoted;
+  let quotedBot = false;
+  if (q?.participant && !typedJid(msg.text)) {
+    const qPhone = q.participant.endsWith('@s.whatsapp.net') ? digits(q.participant) : await ctx.contacts.phoneOf(q.participant, msg.chatJid).catch(() => '');
+    // em grupo que só mostra LID nem sempre dá para saber o número do bot: a lista do #semgrupo se reconhece pelo texto
+    quotedBot = (!!me && !!qPhone && samePhone(qPhone, me)) || /mas em nenhum grupo\*/.test(q.text ?? '');
+  }
+  if (quotedBot) {
+    const phones = phonesInText(msg.quoted?.text ?? '').filter((p) => !samePhone(p, me));
+    if (phones.length) return askBatch(ctx, msg, phones);
+  }
+  const t = await target(ctx, msg);
+  if (!t) return ctx.reply('🚫 Use #superban *respondendo* (citando) a mensagem de quem vai sair de todos os grupos da comunidade, marcando a pessoa com @ ou com o número dela (ex.: #superban 11 99999-8888). Com o número, dá para mandar no grupo dos admins, sem expor a pessoa. Respondendo à lista do #semgrupo, bane todos os números dela.');
+  if (t.phone && me && samePhone(t.phone, me)) return ctx.reply('🚫 Não posso tirar a mim mesmo dos grupos. 😅');
+  if (t.phone && (await ctx.isAdmin(t.phone))) return ctx.reply('🚫 Essa pessoa é admin do bot. Use #demover antes, se for o caso.');
+  const community = await loadCommunity(ctx, msg.chatJid);
+  if (typeof community === 'string') return ctx.reply(community);
+  const r = await banOne(ctx, t, community, me);
+  await verify(ctx, msg.chatJid, [r]);
+  await ctx.reply([...describe(r, community, true), '', footer(r.parentOk)].join('\n'));
 }
 
 /** #superban: só admins; só em grupos sociais (não entra na lista de funções dos módulos profissionais). */
 export const superbanFeature: BotModule = {
   id: 'superban',
   async handle(ctx, msg) {
-    if (msg.type !== 'text' || !COMMAND.test(msg.text.trim())) return false;
+    if (msg.type !== 'text') return false;
+    const answer = /^[#!](sim|n[aã]o)\s*$/iu.exec(msg.text.trim());
+    if (answer) return answerBatch(ctx, msg, answer[1]!.toLowerCase() === 'sim');
+    if (!COMMAND.test(msg.text.trim())) return false;
     if (!(await ctx.isAdmin(msg.senderPhone))) {
       await ctx.reply(adminOnly('tirar pessoas de todos os grupos da comunidade'));
       return true;
