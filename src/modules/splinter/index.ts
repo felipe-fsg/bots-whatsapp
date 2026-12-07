@@ -1,7 +1,7 @@
 import type { BotContext, BotModule, InboundMessage } from '../../core/types.js';
 import { distanceM } from '../../core/geo.js';
 import { samePhone } from '../../core/phone.js';
-import { local, localDay, localTime } from '../../core/time.js';
+import { br, local, localDay, localTime } from '../../core/time.js';
 import { SplinterRepo } from './repo.js';
 import {
   POSE_TAG,
@@ -361,8 +361,11 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
       return saveOwnPlace(ctx, repo, ch, msg, cmd.name);
     case 'atividades':
       return ctx.reply(activitiesText(ch, await repo.rules(ch.id)));
-    case 'ativar':
-      return toggleActivities(ctx, repo, ch, msg, cmd.on, cmd.names, others);
+    case 'ativar': {
+      // o limite semanal vale também para o campeonato marcado que ainda não começou
+      const scheduled = await repo.scheduledChallenge(ctx.bot.id);
+      return toggleActivities(ctx, repo, ch, msg, cmd.on, cmd.names, scheduled && scheduled.id !== ch.id ? [...others, scheduled] : others);
+    }
     case 'pausar':
       return togglePause(ctx, repo, ch, msg, cmd.on);
     case 'reiniciar':
@@ -458,12 +461,22 @@ async function saveOwnPlace(ctx: BotContext, repo: SplinterRepo, ch: Challenge, 
  * primeiro o oficial (que vale prêmio), depois o do monitoramento (todo mundo que entrou e postou).
  */
 async function showRanking(ctx: BotContext, repo: SplinterRepo, chs: Challenge[]) {
+  const open = chs.find((c) => c.open_mode);
+  let official = chs.find((c) => !c.open_mode) ?? null;
+  // monitoramento ligado sem campeonato rolando: mostra o oficial marcado (com os inscritos), se houver
+  if (open && !official) official = await repo.scheduledChallenge(ctx.bot.id);
   const parts: string[] = [];
-  for (const c of chs) {
-    const title = chs.length > 1 ? (c.open_mode ? 'Monitoramento de treinos (todo mundo que postou)' : `Campeonato oficial (vale prêmio): ${c.name}`) : c.name;
+  if (official) {
+    const title = open ? `Campeonato oficial (vale prêmio): ${official.name}` : official.name;
+    const soon = official.status === 'rascunho' ? `\n📅 Começa em ${br(official.starts_on)}.` : '';
+    parts.push(M.rankingText(title, await repo.ranking(official.id)) + soon + (official.paused ? M.PAUSED_NOTE : ''));
+  } else if (open) {
+    parts.push('🏆 *Campeonato oficial (vale prêmio)*\nNenhum rolando agora. Um admin marca com #iniciarcompeticao data dias (ex.: #iniciarcompeticao 10/12 30).');
+  }
+  if (open) {
     // no monitoramento entra só quem já pontuou; no oficial aparecem todos os inscritos
-    const rows = (await repo.ranking(c.id)).filter((r) => !c.open_mode || r.points > 0);
-    parts.push(M.rankingText(title, rows) + (c.paused ? M.PAUSED_NOTE : ''));
+    const rows = (await repo.ranking(open.id)).filter((r) => r.points > 0);
+    parts.push(M.rankingText('Monitoramento de treinos (todo mundo que postou)', rows, 'Ninguém pontuou ainda. Para entrar: #ficargostoso ou #ficargostosa.') + (open.paused ? M.PAUSED_NOTE : ''));
   }
   return ctx.reply(parts.join('\n\n'));
 }

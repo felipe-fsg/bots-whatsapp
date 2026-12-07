@@ -52,9 +52,9 @@ export const locationOk = (name: string, place: string, dist: number, points: nu
 export const locationNoPlace = (name: string) =>
   `🔎 ${name}, não achei um local de treino perto dessa localização. Seu treino foi para a revisão dos admins.`;
 
-export function rankingText(challengeName: string, rows: { name: string; points: number }[]): string {
+export function rankingText(challengeName: string, rows: { name: string; points: number }[], empty = 'Ninguém inscrito ainda.'): string {
   const lines = positions(rows).map(({ pos, row }) => `${pos}. ${row.name} - ${fmt(row.points)} pts`);
-  return `🏆 Ranking - ${challengeName}\n\n${lines.join('\n') || 'Ninguém inscrito ainda.'}`;
+  return `🏆 Ranking - ${challengeName}\n\n${lines.join('\n') || empty}`;
 }
 
 export function teamRankingText(challengeName: string, rows: { name: string; members: string; points: number }[]): string {

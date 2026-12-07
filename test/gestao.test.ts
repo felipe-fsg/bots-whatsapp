@@ -259,3 +259,27 @@ describe('monitoramento de treinos e campeonato oficial juntos', () => {
     expect((await w.sql`select 1 from splinter_checkins where provider_msg_id = 'J4' and status = 'valido'`).length).toBe(2);
   });
 });
+
+describe('#ranking só com o monitoramento ligado', () => {
+  it('mostra que não há campeonato oficial, ou o marcado com os inscritos', async () => {
+    w = await world({ challenge: { require_location: false } });
+    await w.sql`delete from splinter_challenges`;
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:00:00Z', text: '#monitorartreinos' });
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:01:00Z', text: '#ranking' });
+    expect(w.wa.last()).toContain('Campeonato oficial (vale prêmio)*\nNenhum rolando agora');
+    expect(w.wa.last()).toContain('Monitoramento de treinos');
+    expect(w.wa.last()).toContain('Ninguém pontuou ainda');
+
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:02:00Z', text: '#iniciarcompeticao 15/11 10' });
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:03:00Z', text: `#inscrever @${ANA}`, mentions: [jid(ANA)] });
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:04:00Z', text: '#ranking' });
+    expect(w.wa.last()).toContain('Campeonato oficial (vale prêmio): Desafio 15/11 a 24/11');
+    expect(w.wa.last()).toMatch(/1\. .+ - 0 pts/);
+    expect(w.wa.last()).toContain('Começa em 15/11/2026');
+
+    // limite semanal mandado antes do início vale também no campeonato marcado
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:05:00Z', text: '#ativar treino 5' });
+    const lim = await w.sql`select r.max_per_week from splinter_rules r join splinter_challenges c on c.id = r.challenge_id where r.hashtag = '#treino' order by c.open_mode`;
+    expect(lim.map((x) => x.max_per_week)).toEqual([5, 5]);
+  });
+});
