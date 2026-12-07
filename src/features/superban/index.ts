@@ -24,13 +24,25 @@ async function ownPhone(ctx: BotContext): Promise<string> {
   return conn?.own_phone ?? '';
 }
 
+/**
+ * Número digitado depois do comando (ex.: #superban 11 99999-8888, +55 (11) 99999-8888, 5511999998888).
+ * Assim dá para usar no grupo dos admins, sem citar a pessoa onde todo mundo vê.
+ */
+export function typedJid(text: string): string | undefined {
+  const rest = text.trim().replace(COMMAND, '');
+  let n = digits(rest).replace(/^0+/, '');
+  if (n.length < 10 || n.length > 15) return undefined;
+  if (n.length <= 11) n = `55${n}`;
+  return `${n}@s.whatsapp.net`;
+}
+
 async function target(ctx: BotContext, msg: InboundMessage): Promise<Target | null> {
-  const jid = msg.quoted?.participant ?? msg.mentions[0];
+  const jid = msg.quoted?.participant ?? msg.mentions[0] ?? typedJid(msg.text);
   if (!jid) return null;
   const phone = jid.endsWith('@s.whatsapp.net') ? digits(jid) : await ctx.contacts.phoneOf(jid, msg.chatJid).catch(() => '');
   const lids = jid.endsWith('@lid') ? [digits(jid)] : [];
   if (phone) {
-    const known = await ctx.sql<{ lid: string }[]>`select lid from wa_contacts where connection_id = ${ctx.bot.connectionId} and phone = ${phone}`.catch(() => []);
+    const known = await ctx.sql<{ lid: string }[]>`select lid from wa_contacts where connection_id = ${ctx.bot.connectionId} and right(phone, 8) = ${phone.slice(-8)}`.catch(() => []);
     for (const k of known) if (!lids.includes(digits(k.lid))) lids.push(digits(k.lid));
   }
   return { jid, phone, lids };
@@ -80,7 +92,7 @@ const groupLabel = (g: { name?: string; isParent: boolean; isAnnounce: boolean }
 
 async function superban(ctx: BotContext, msg: InboundMessage): Promise<void> {
   const t = await target(ctx, msg);
-  if (!t) return ctx.reply('🚫 Use #superban *respondendo* (citando) a mensagem de quem vai sair de todos os grupos da comunidade (ou marque a pessoa com @).');
+  if (!t) return ctx.reply('🚫 Use #superban *respondendo* (citando) a mensagem de quem vai sair de todos os grupos da comunidade, marcando a pessoa com @ ou com o número dela (ex.: #superban 11 99999-8888). Com o número, dá para mandar no grupo dos admins, sem expor a pessoa.');
   const me = await ownPhone(ctx);
   if (t.phone && me && samePhone(t.phone, me)) return ctx.reply('🚫 Não posso tirar a mim mesmo dos grupos. 😅');
   if (t.phone && (await ctx.isAdmin(t.phone))) return ctx.reply('🚫 Essa pessoa é admin do bot. Use #demover antes, se for o caso.');
@@ -97,7 +109,7 @@ async function superban(ctx: BotContext, msg: InboundMessage): Promise<void> {
     return ctx.reply('🤔 Não consegui consultar os grupos no WhatsApp agora. Tente de novo em alguns minutos (ou use #ban aqui).');
   }
   if (!community) {
-    return ctx.reply('🏘️ Este grupo *não faz parte* de uma Comunidade do WhatsApp (ou o WhatsApp não informou). Para tirar só daqui, use #ban.');
+    return ctx.reply('🏘️ Este grupo *não faz parte* de uma Comunidade do WhatsApp (ou o WhatsApp não informou). Para tirar só daqui, use #ban. Para usar o #superban pelo grupo dos admins, esse grupo precisa estar dentro da mesma comunidade.');
   }
 
   learnLids(t, community);
