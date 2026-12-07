@@ -276,5 +276,10 @@ describe('#ranking só com o monitoramento ligado', () => {
     expect(w.wa.last()).toContain('Campeonato oficial (vale prêmio): Desafio 15/11 a 24/11');
     expect(w.wa.last()).toMatch(/1\. .+ - 0 pts/);
     expect(w.wa.last()).toContain('Começa em 15/11/2026');
+
+    // limite semanal mandado antes do início vale também no campeonato marcado
+    await w.send({ phone: ADMIN, at: '2026-11-09T09:05:00Z', text: '#ativar treino 5' });
+    const lim = await w.sql`select r.max_per_week from splinter_rules r join splinter_challenges c on c.id = r.challenge_id where r.hashtag = '#treino' order by c.open_mode`;
+    expect(lim.map((x) => x.max_per_week)).toEqual([5, 5]);
   });
 });

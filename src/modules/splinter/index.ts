@@ -361,8 +361,11 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
       return saveOwnPlace(ctx, repo, ch, msg, cmd.name);
     case 'atividades':
       return ctx.reply(activitiesText(ch, await repo.rules(ch.id)));
-    case 'ativar':
-      return toggleActivities(ctx, repo, ch, msg, cmd.on, cmd.names, others);
+    case 'ativar': {
+      // o limite semanal vale também para o campeonato marcado que ainda não começou
+      const scheduled = await repo.scheduledChallenge(ctx.bot.id);
+      return toggleActivities(ctx, repo, ch, msg, cmd.on, cmd.names, scheduled && scheduled.id !== ch.id ? [...others, scheduled] : others);
+    }
     case 'pausar':
       return togglePause(ctx, repo, ch, msg, cmd.on);
     case 'reiniciar':
