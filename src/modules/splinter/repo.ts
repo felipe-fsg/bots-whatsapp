@@ -367,6 +367,12 @@ export class SplinterRepo {
       select name, verdict from splinter_foods where challenge_id = ${challengeId} order by name`;
   }
 
+  /** Coloca o alimento na lista oficial dos admins (troca a classificação, se já estava). */
+  async setFood(challengeId: string, name: string, verdict: 'saudavel' | 'nao_saudavel'): Promise<void> {
+    await this.sql`insert into splinter_foods (challenge_id, name, verdict) values (${challengeId}, ${name}, ${verdict})
+      on conflict (challenge_id, lower(name)) do update set verdict = excluded.verdict, name = excluded.name`;
+  }
+
   async poseOfDay(challengeId: string, day: string) {
     const rows = await this.sql<{ title: string; image: Buffer | null; image_mime: string | null }[]>`
       select title, image, image_mime from splinter_poses where challenge_id = ${challengeId} and day = ${day}

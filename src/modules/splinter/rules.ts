@@ -113,7 +113,9 @@ export type Command =
   | { type: 'remover' }
   | { type: 'iniciar'; args: string }
   | { type: 'prorrogar'; days: number }
-  | { type: 'facao'; keep: number };
+  | { type: 'facao'; keep: number }
+  | { type: 'alimentos' }
+  | { type: 'definiralimento'; verdict: 'saudavel' | 'nao_saudavel'; names: string[] };
 
 /** Comandos de texto. '!' ainda é aceito nos comandos antigos. */
 export function parseCommand(text: string): Command | null {
@@ -139,6 +141,10 @@ export function parseCommand(text: string): Command | null {
   const pause = /^[#!](pausar|despausar)(?![\p{L}\p{N}])/iu.exec(t);
   if (pause) return { type: 'pausar', on: pause[1]!.toLowerCase() === 'pausar' };
   if (/^[#!]reiniciar(?![\p{L}\p{N}])/iu.test(t)) return { type: 'reiniciar' };
+  // lista de alimentos dos admins (antes do #não, por causa de "#não saudável")
+  if (/^#(saud(a|á)veis|alimentos)(?![\p{L}\p{N}])/iu.test(t)) return { type: 'alimentos' };
+  const food = /^#(n(?:a|ã)o ?)?saud(?:a|á)vel(?![\p{L}\p{N}])/iu.exec(t);
+  if (food) return { type: 'definiralimento', verdict: food[1] ? 'nao_saudavel' : 'saudavel', names: foodNames(t.slice(food[0].length)) };
   const answer = /^[#!](sim|n(?:a|ã)o)(?![\p{L}\p{N}])/iu.exec(t);
   if (answer) return { type: 'confirmar', yes: answer[1]!.toLowerCase() === 'sim' };
   if (/^\?\s*[^\s?]/.test(t)) return { type: 'alimento', food: t.replace(/^\?+/, '').trim() };
@@ -154,6 +160,14 @@ export function parseCommand(text: string): Command | null {
   if (/^#meulocal\b/i.test(t)) return { type: 'meulocal', name: clean(t.replace(/^#meulocal/i, ''), 60) };
   if (/^#equipe\b/i.test(t)) return { type: 'equipe', name: clean(t.replace(/^#equipe/i, '').replace(/@\S+/g, ''), 40) };
   return null;
+}
+
+/** Separa os alimentos por vírgula, ponto e vírgula ou linha ("#saudavel tapioca, cuscuz"). */
+export function foodNames(text: string): string[] {
+  return text
+    .split(/[,;\n]+/)
+    .map((n) => n.replace(/\s+/g, ' ').trim().slice(0, 60))
+    .filter(Boolean);
 }
 
 /** Primeiro número inteiro do texto (NaN se não tiver). */
