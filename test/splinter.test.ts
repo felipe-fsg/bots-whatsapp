@@ -65,12 +65,13 @@ describe('limites', () => {
     expect(await status('A2')).toMatchObject({ status: 'recusado', reason: 'Categoria já pontuada hoje' });
     expect(await status('A3')).toMatchObject({ status: 'recusado', reason: 'Foto já usada antes' });
 
-    // segunda (09) a sexta (13) = 5 treinos; sábado (14) é o 6º
+    // com #ativar treino 5: segunda (09) a sexta (13) = 5 treinos; sábado (14) é o 6º
+    await w.sql`update splinter_rules set max_per_week = 5 where hashtag = '#treino'`;
     for (let d = 9; d <= 14; d++) {
       await w.send({ id: `W${d}`, phone: ANA, at: `2026-11-${String(d).padStart(2, "0")}T12:00:00Z`, image: { sha: `w${d}`, caption: '#treino' } });
     }
     expect((await status('W13'))!.status).toBe('valido');
-    expect(await status('W14')).toMatchObject({ status: 'recusado', reason: 'Limite semanal de treinos atingido' });
+    expect(await status('W14')).toMatchObject({ status: 'recusado', reason: 'Limite semanal atingido' });
     // segunda seguinte abre semana nova
     await w.send({ id: 'W16', phone: ANA, at: '2026-11-16T12:00:00Z', image: { sha: 'w16', caption: '#treino' } });
     expect((await status('W16'))!.status).toBe('valido');

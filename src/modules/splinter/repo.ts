@@ -208,12 +208,17 @@ export class SplinterRepo {
 
   rules(challengeId: string): Promise<Rule[]> {
     return this.sql<Rule[]>`
-      select id, category, hashtag, kind, points, max_per_day, active from splinter_rules
+      select id, category, hashtag, kind, points, max_per_day, max_per_week, active from splinter_rules
       where challenge_id = ${challengeId} order by id`;
   }
 
   async setRuleActive(ruleId: number, active: boolean): Promise<void> {
     await this.sql`update splinter_rules set active = ${active} where id = ${ruleId}`;
+  }
+
+  /** #ativar treino 5: limite de check-ins da categoria por semana (0 = sem limite). */
+  async setRuleWeekLimit(ruleId: number, limit: number): Promise<void> {
+    await this.sql`update splinter_rules set max_per_week = ${limit} where id = ${ruleId}`;
   }
 
   /** Liga ou desliga uma das funções do desafio que ficam na própria tabela do desafio. */
@@ -270,11 +275,11 @@ export class SplinterRepo {
     return r?.n ?? 0;
   }
 
-  /** Treinos não recusados na semana (o Postgres começa a semana na segunda). */
-  async countWorkoutsWeek(challengeId: string, participantId: string, day: string): Promise<number> {
+  /** Check-ins não recusados da categoria na semana (o Postgres começa a semana na segunda). */
+  async countCategoryWeek(challengeId: string, participantId: string, category: string, day: string): Promise<number> {
     const [r] = await this.sql<{ n: number }[]>`
       select count(*)::int as n from splinter_checkins
-      where challenge_id = ${challengeId} and participant_id = ${participantId} and kind = 'treino'
+      where challenge_id = ${challengeId} and participant_id = ${participantId} and category = ${category}
         and status <> 'recusado' and date_trunc('week', day) = date_trunc('week', ${day}::date)`;
     return r?.n ?? 0;
   }
@@ -510,11 +515,11 @@ function settingsOf(model: Challenge): Partial<Challenge> {
 /** Copia categorias, lista de alimentos e locais de treino de todos (ou usa as categorias padrão). */
 async function copyRulesAndLists(tx: postgres.TransactionSql, fromId: string | null, toId: string, defaults: Omit<Rule, 'id'>[]): Promise<void> {
   const rules = fromId
-    ? await tx<Rule[]>`select category, hashtag, kind, points, max_per_day, active from splinter_rules where challenge_id = ${fromId} order by id`
+    ? await tx<Rule[]>`select category, hashtag, kind, points, max_per_day, max_per_week, active from splinter_rules where challenge_id = ${fromId} order by id`
     : defaults;
   for (const r of rules.length ? rules : defaults) {
-    await tx`insert into splinter_rules (challenge_id, category, hashtag, kind, points, max_per_day, active)
-      values (${toId}, ${r.category}, ${r.hashtag}, ${r.kind}, ${r.points}, ${r.max_per_day}, ${r.active})`;
+    await tx`insert into splinter_rules (challenge_id, category, hashtag, kind, points, max_per_day, max_per_week, active)
+      values (${toId}, ${r.category}, ${r.hashtag}, ${r.kind}, ${r.points}, ${r.max_per_day}, ${r.max_per_week ?? null}, ${r.active})`;
   }
   if (!fromId) return;
   await tx`insert into splinter_foods (challenge_id, name, verdict)

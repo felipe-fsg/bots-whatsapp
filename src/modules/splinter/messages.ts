@@ -1,5 +1,5 @@
 import { br } from '../../core/time.js';
-import { REASONS } from './rules.js';
+import { REASONS, weekLimit } from './rules.js';
 import type { Challenge, Rule } from './types.js';
 
 /** Resposta no grupo depois de uma foto de check-in. */
@@ -11,6 +11,7 @@ export function photoReply(p: {
   points: number;
   aiWhy: string;
   ch: Pick<Challenge, 'max_workouts_week' | 'location_window_min'>;
+  weekLimit?: number;
 }): string {
   const { name, category, aiWhy } = p;
   switch (p.reason) {
@@ -19,7 +20,7 @@ export function photoReply(p: {
     case REASONS.dailyLimit:
       return `⚠️ ${name}, você já pontuou em ${category} hoje. Só vale uma foto por categoria por dia.`;
     case REASONS.weeklyLimit:
-      return `😴 ${name}, você já tem ${p.ch.max_workouts_week} treinos nesta semana. Os outros dias são de descanso, então esse não vale ponto.`;
+      return `😴 ${name}, você já chegou ao limite de ${p.weekLimit} check-ins de ${category} nesta semana (segunda a domingo). Os outros dias são de descanso, então esse não vale ponto.`;
     case REASONS.foodUnhealthy:
       return `🍟 ${name}, esse prato não conta como alimentação saudável. ${aiWhy} Se discordar, fale com um admin.`;
     case REASONS.foodUnsure:
@@ -88,16 +89,19 @@ export function rulesText(ch: Challenge, rules: Rule[]): string {
     L.push('', '📝 *Inscrição*', 'Mande seu nome aqui no grupo. Um admin responde sua mensagem e o bot faz a inscrição.');
   }
   L.push('', '📸 *Como fazer check-in*', 'Mande uma foto com a hashtag da categoria na legenda:');
-  for (const r of cats) L.push(`• ${r.hashtag} - ${r.category}: ${fmt(r.points)} ponto(s)`);
+  for (const r of cats) {
+    const lim = weekLimit(r, ch);
+    L.push(`• ${r.hashtag} - ${r.category}: ${fmt(r.points)} ponto(s)${lim > 0 ? ` (${lim} dias por semana)` : ''}`);
+  }
   L.push('Só vale 1 foto por categoria por dia, e foto repetida não conta.');
-  if (ch.require_location || ch.max_workouts_week > 0) {
+  const limited = cats.filter((r) => weekLimit(r, ch) > 0);
+  if (limited.length) L.push('A semana vai de segunda a domingo. Os dias sem pontuar nas categorias com limite são de descanso.');
+  if (ch.require_location) {
     L.push('', '🏋️ *Treino*');
     if (ch.require_location)
       L.push(
         `• Depois da foto, mande sua localização (clipe > Localização) em até ${ch.location_window_min} minutos. Ela precisa ser de uma academia, parque ou outro local de treino.`,
       );
-    if (ch.max_workouts_week > 0)
-      L.push(`• Valem até ${ch.max_workouts_week} treinos por semana (segunda a domingo). Os outros dias são de descanso.`);
   }
   if (food && ch.ai_photo_check) {
     L.push('', '🥗 *Alimentação*');
@@ -172,6 +176,7 @@ export function fitnessCommands(ch: Challenge | null): string[] {
   L.push('• #aprovar - responda à foto do check-in para aprovar');
   L.push('• #recusar motivo - responda à foto do check-in para recusar. Ex.: #recusar foto sem a pose');
   L.push('• #ativar / #desativar + atividade - liga ou desliga uma atividade. Ex.: #desativar pose, #ativar cardio, #desativar resumo');
+  L.push('• #ativar atividade + dias por semana - quantos dias a atividade pontua na semana (segunda a domingo). Ex.: #ativar treino 5. Sem número, valem os 7 dias');
   L.push('• #pausar / #despausar - pausa a competição (fotos não valem ponto) e retoma');
   L.push('• #reiniciar - zera a pontuação da competição (o bot pergunta 3 vezes antes)');
   return L;

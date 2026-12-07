@@ -4,7 +4,7 @@ import type { Rule } from '../src/modules/splinter/types.js';
 import { parseWhatsmeowEvent } from '../src/core/whatsapp/whatsmeow.js';
 import { samePhone } from '../src/core/phone.js';
 
-const rule = (o: Partial<Rule>): Rule => ({ id: 1, category: 'Treino', hashtag: '#treino', kind: 'treino', points: 1, max_per_day: 1, active: true, ...o });
+const rule = (o: Partial<Rule>): Rule => ({ id: 1, category: 'Treino', hashtag: '#treino', kind: 'treino', points: 1, max_per_day: 1, max_per_week: null, active: true, ...o });
 const ch = { require_location: true, max_workouts_week: 5 };
 
 describe('hashtags e regras', () => {
@@ -27,7 +27,7 @@ describe('hashtags e regras', () => {
   it('decide o status na mesma ordem do n8n', () => {
     expect(decide(rule({}), ch, { duplicatePhoto: true, sameDay: 0, sameWeek: 0 }).reason).toBe('Foto já usada antes');
     expect(decide(rule({}), ch, { duplicatePhoto: false, sameDay: 1, sameWeek: 0 }).reason).toBe('Categoria já pontuada hoje');
-    expect(decide(rule({}), ch, { duplicatePhoto: false, sameDay: 0, sameWeek: 5 }).reason).toBe('Limite semanal de treinos atingido');
+    expect(decide(rule({ max_per_week: 5 }), ch, { duplicatePhoto: false, sameDay: 0, sameWeek: 5 }).reason).toBe('Limite semanal atingido');
     expect(decide(rule({}), ch, { duplicatePhoto: false, sameDay: 0, sameWeek: 4 }).status).toBe('aguardando_localizacao');
     expect(decide(rule({ kind: 'outro' }), ch, { duplicatePhoto: false, sameDay: 0, sameWeek: 9 })).toEqual({ status: 'valido', reason: '', points: 1 });
   });

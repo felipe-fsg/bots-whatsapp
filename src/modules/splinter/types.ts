@@ -41,6 +41,8 @@ export interface Rule {
   kind: RuleKind;
   points: number;
   max_per_day: number;
+  /** Limite de check-ins por semana (segunda a domingo), dado no #ativar. Nulo, 0 ou 7 = todos os dias. */
+  max_per_week: number | null;
   active: boolean;
 }
 
