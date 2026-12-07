@@ -482,27 +482,37 @@ describe('#superban', () => {
   it('sendo admin da comunidade, tira da comunidade e com isso dos grupos em que o bot não é admin', async () => {
     w = await world();
     await w.sql`update wa_connections set own_phone = ${BOT}`;
+    await w.sql`insert into wa_contacts (connection_id, lid, phone) values (${w.connectionId}, '777@lid', ${BRUNO})`;
     w.runtime.invalidate();
+    // o grupo de avisos mostra só o LID; tirar da comunidade não tira de lá (como no WhatsApp de verdade)
     const groups = [
       { jid: GROUP, name: 'Rolês', isParent: false, isAnnounce: false, members: [m(ADMIN), m(BOT)] },
       { jid: 'festas@g.us', name: 'Festas', isParent: false, isAnnounce: false, members: [m(BRUNO), m(BOT)] },
-      { jid: 'avisos@g.us', name: 'Turma', isParent: false, isAnnounce: true, members: [m(BRUNO), m(BOT, true)] },
+      { jid: 'avisos@g.us', name: 'Turma', isParent: false, isAnnounce: true, members: [{ jid: '777@lid', lid: '777@lid', phone: '777' }, m(BOT, true)] },
     ];
     const removed: [string, string][] = [];
     Object.assign(w.wa, {
       communityGroups: async () => ({ parentJid: 'com@g.us', name: 'Turma', groups }),
       removeParticipant: async (chat: string, jid: string) => {
         removed.push([chat, jid]);
-        if (chat === 'com@g.us') for (const g of groups) g.members = g.members.filter((x) => x.jid !== jid);
-        else if (chat === 'avisos@g.us') throw new Error('não pode sair do grupo de avisos');
+        if (chat === 'com@g.us') for (const g of groups) if (!g.isAnnounce) g.members = g.members.filter((x) => x.jid !== jid);
+        if (chat === 'avisos@g.us') {
+          if (!jid.endsWith('@lid')) throw new Error('lá só vale o LID');
+          groups[2]!.members = groups[2]!.members.filter((x) => x.jid !== jid);
+        }
       },
     });
     w.wa.members = groups[0]!.members;
     await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:00:00Z', text: '#superban', mentions: [`${BRUNO}@s.whatsapp.net`] });
-    expect(removed).toEqual([['com@g.us', `${BRUNO}@s.whatsapp.net`]]);
+    expect(removed).toEqual([
+      ['com@g.us', `${BRUNO}@s.whatsapp.net`],
+      ['avisos@g.us', `${BRUNO}@s.whatsapp.net`],
+      ['avisos@g.us', '777@lid'],
+    ]);
     const r = w.wa.last();
     expect(r).toContain('e da própria comunidade');
     expect(r).toContain('• *Festas*');
+    expect(r).toContain('• o grupo de avisos (*Turma*)');
     expect(r).not.toContain('Não sou admin');
     expect(r).not.toContain('não removeu');
     expect(r).toContain('Como sou admin da comunidade');

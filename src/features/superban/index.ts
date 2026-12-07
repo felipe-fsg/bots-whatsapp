@@ -12,7 +12,8 @@ import { adminOnly } from '../admins/index.js';
 
 interface Target {
   phone: string;
-  lid: string;
+  /** Dígitos dos LIDs conhecidos da pessoa (o grupo de avisos da comunidade costuma mostrar só o LID). */
+  lids: string[];
   jid: string;
 }
 
@@ -27,18 +28,38 @@ async function target(ctx: BotContext, msg: InboundMessage): Promise<Target | nu
   const jid = msg.quoted?.participant ?? msg.mentions[0];
   if (!jid) return null;
   const phone = jid.endsWith('@s.whatsapp.net') ? digits(jid) : await ctx.contacts.phoneOf(jid, msg.chatJid).catch(() => '');
-  return { jid, phone, lid: jid.endsWith('@lid') ? digits(jid) : '' };
+  const lids = jid.endsWith('@lid') ? [digits(jid)] : [];
+  if (phone) {
+    const known = await ctx.sql<{ lid: string }[]>`select lid from wa_contacts where connection_id = ${ctx.bot.connectionId} and phone = ${phone}`.catch(() => []);
+    for (const k of known) if (!lids.includes(digits(k.lid))) lids.push(digits(k.lid));
+  }
+  return { jid, phone, lids };
+}
+
+/** Aprende os LIDs da pessoa nas listas dos grupos em que ela aparece com telefone e LID. */
+function learnLids(t: Target, community: CommunityGroups): void {
+  for (const g of community.groups) {
+    for (const m of g.members) {
+      if (m.lid && t.phone && m.phone && samePhone(m.phone, t.phone) && !t.lids.includes(digits(m.lid))) t.lids.push(digits(m.lid));
+    }
+  }
 }
 
 function isTarget(m: GroupMember, t: Target): boolean {
   if (t.phone && m.phone && samePhone(m.phone, t.phone)) return true;
-  const ids = new Set([t.lid, digits(t.jid)].filter(Boolean));
+  const ids = new Set([...t.lids, digits(t.jid)].filter(Boolean));
   return [m.jid, m.lid ?? ''].some((v) => v && ids.has(digits(v)));
 }
 
 /** Telefone primeiro (é o que o #ban usa e funciona), depois o LID / jid que o grupo mostra. */
 function removeIds(m: GroupMember, t: Target): string[] {
-  const list = [t.phone ? `${t.phone}@s.whatsapp.net` : '', m.phone && !m.jid.endsWith('@lid') ? `${digits(m.phone)}@s.whatsapp.net` : '', m.lid ?? '', m.jid];
+  const list = [
+    t.phone ? `${t.phone}@s.whatsapp.net` : '',
+    m.phone && !m.jid.endsWith('@lid') ? `${digits(m.phone)}@s.whatsapp.net` : '',
+    m.lid ?? '',
+    m.jid,
+    ...t.lids.map((l) => `${l}@lid`),
+  ];
   return [...new Set(list.filter(Boolean).map((j) => j.replace(/:\d+(?=@)/, '')))];
 }
 
@@ -79,16 +100,18 @@ async function superban(ctx: BotContext, msg: InboundMessage): Promise<void> {
     return ctx.reply('🏘️ Este grupo *não faz parte* de uma Comunidade do WhatsApp (ou o WhatsApp não informou). Para tirar só daqui, use #ban.');
   }
 
+  learnLids(t, community);
   const removed: string[] = [];
   const botNotAdmin = new Map<string, string>();
   const failed: string[] = [];
   const targetAdmin: string[] = [];
   const tried = new Map<string, string>();
+  const unverified: string[] = [];
   const isBot = (m: GroupMember) => !!me && !!m.phone && samePhone(m.phone, me);
   // admin da comunidade = admin da própria comunidade ou do grupo de avisos (o WhatsApp põe os mesmos admins nos dois)
   const communityAdmin = community.groups.some((g) => (g.isParent || g.isAnnounce) && g.members.some((m) => isBot(m) && m.admin));
-  // o grupo de avisos acompanha a comunidade: se dá para tirar da comunidade, não mexe nele separado
-  const groups = community.groups.filter((g) => !g.isParent && !(communityAdmin && g.isAnnounce));
+  // o grupo de avisos vai depois da comunidade (tirar da comunidade pode já tirar de lá)
+  const groups = community.groups.filter((g) => !g.isParent && !g.isAnnounce);
   for (const g of groups) {
     const member = g.members.find((m) => isTarget(m, t));
     if (!member) continue;
@@ -109,9 +132,24 @@ async function superban(ctx: BotContext, msg: InboundMessage): Promise<void> {
   let parentOk = false;
   if (communityAdmin) {
     const parent = community.groups.find((g) => g.isParent);
-    const member = parent?.members.find((m) => isTarget(m, t)) ?? { jid: t.jid, phone: t.phone, ...(t.lid ? { lid: `${t.lid}@lid` } : {}) };
+    const member = parent?.members.find((m) => isTarget(m, t)) ?? { jid: t.jid, phone: t.phone };
     parentOk = await removeFrom(ctx, community.parentJid, removeIds(member, t));
   }
+  // Grupo de avisos: o WhatsApp nem sempre tira de lá junto com a comunidade, então tira direto. Lá a lista costuma
+  // mostrar só o LID; se a pessoa não aparecer, tenta mesmo assim (a conferência abaixo diz se saiu).
+  const announce = community.groups.find((g) => g.isAnnounce);
+  if (announce && (communityAdmin || announce.members.find(isBot)?.admin)) {
+    const label = groupLabel(announce);
+    const member = announce.members.find((m) => isTarget(m, t));
+    if (member?.admin) targetAdmin.push(label);
+    else if (member || t.phone || t.lids.length) {
+      const ok = await removeFrom(ctx, announce.jid, removeIds(member ?? { jid: t.jid, phone: t.phone }, t));
+      if (ok && member) tried.set(announce.jid, label);
+      else if (ok) unverified.push(label);
+      else if (member) failed.push(label);
+      else ctx.log.info({ grupo: announce.jid }, 'superban: pessoa não aparece no grupo de avisos e a remoção lá foi recusada');
+    }
+  } else if (announce?.members.some((m) => isTarget(m, t))) botNotAdmin.set(announce.jid, groupLabel(announce));
 
   // confere numa lista nova (a AvisaAPI às vezes diz que tirou sem tirar); uma consulta só, para não levar 429
   if (tried.size || parentOk) {
@@ -156,6 +194,7 @@ async function superban(ctx: BotContext, msg: InboundMessage): Promise<void> {
   }
   if (botNotAdmin.size) L.push('', '⚠️ Não sou admin destes grupos, então não pude remover (me promovam a admin deles ou da comunidade e mandem #superban de novo, ou removam pelo WhatsApp):', [...botNotAdmin.values()].map((l) => `• ${l}`).join('\n'));
   if (failed.length) L.push('', '⚠️ Tentei, mas o WhatsApp não removeu destes (admins, removam pelo WhatsApp, por favor):', failed.map((l) => `• ${l}`).join('\n'));
+  if (unverified.length) L.push('', `ℹ️ Pedi ao WhatsApp para tirar também d${unverified.join(', ')}, mas lá a lista não mostra a pessoa, então não consigo conferir.`);
   if (targetAdmin.length) L.push('', '⚠️ A pessoa é admin destes grupos, então não mexi:', targetAdmin.map((l) => `• ${l}`).join('\n'));
   if (botNotAdmin.size || failed.length || (!removed.length && t.phone)) {
     if (t.phone) L.push('', `Número: ${prettyPhone(t.phone)}`);
