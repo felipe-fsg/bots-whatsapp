@@ -176,10 +176,10 @@ export class Runtime {
     return (await this.load()).bots.map(toBot);
   }
 
-  context(bot: Bot): BotContext {
+  context(bot: Bot, onSend?: () => void): BotContext {
     const conn = this.cache?.conns.get(bot.connectionId);
     if (!conn) throw new Error(`Conexão ${bot.connectionId} não encontrada`);
-    const wa = this.provider(conn);
+    const wa = onSend ? countingSends(this.provider(conn), onSend) : this.provider(conn);
     const sql = this.deps.sql;
     const log = this.deps.log;
     return {
@@ -290,6 +290,8 @@ export class Runtime {
     void this.queue.run(msg.chatJid, async () => {
       const startedAt = Date.now();
       const waitMs = startedAt - queuedAt;
+      let sent = 0;
+      let failed = false;
       if (waitMs > 15_000) this.deps.log.warn({ bot: bot.name, command, waitMs }, 'mensagem esperou muito na fila do grupo');
       try {
         if (!msg.senderPhone && msg.senderLid) msg.senderPhone = await contacts.phoneOf(msg.senderLid, msg.chatJid);
@@ -300,17 +302,30 @@ export class Runtime {
         }
         await this.logMessage(bot.id, msg);
         msg.text = normalizeCommand(msg.text);
-        const ctx = this.context(bot);
+        const ctx = this.context(bot, () => sent++);
         for (const feature of this.deps.features ?? []) {
           if (module.features && !module.features.includes(feature.id)) continue;
           if (await feature.handle(ctx, msg)) return;
         }
         await module.handle(ctx, msg);
       } catch (err) {
+        failed = true;
         this.deps.log.error({ err: String(err), stack: (err as Error)?.stack, bot: bot.id, command, messageId: msg.id }, 'erro no módulo');
+        if (command && sent === 0) {
+          // O comando quebrou no meio (IA fora do ar, AvisaAPI instável...): avisa para a pessoa mandar de novo,
+          // em vez de ficar parecendo que o bot não viu.
+          const conn = this.cache?.conns.get(bot.connectionId);
+          if (conn) {
+            await this.provider(conn)
+              .sendText(bot.chatJid, `⚠️ Não consegui processar o *${command}* agora. Pode mandar de novo daqui a pouco?`)
+              .catch((e) => this.deps.log.warn({ err: String(e), bot: bot.name }, 'falha ao avisar erro do comando'));
+          }
+        }
       } finally {
         const tookMs = Date.now() - startedAt;
-        if (command) this.deps.log.info({ bot: bot.name, command, waitMs, tookMs }, 'comando tratado');
+        if (command) this.deps.log.info({ bot: bot.name, command, waitMs, tookMs, respostas: sent }, 'comando tratado');
+        // Comando que rodou sem erro e sem nenhuma resposta: fica marcado para conferirmos se era esperado.
+        if (command && !failed && sent === 0) this.deps.log.warn({ bot: bot.name, command, messageId: msg.id }, 'comando sem resposta');
         else if (tookMs > 15_000) this.deps.log.warn({ bot: bot.name, type: msg.type, tookMs }, 'mensagem demorou para ser tratada');
       }
     });
@@ -376,4 +391,22 @@ function toBot(r: BotRow): Bot {
     chatJid: r.chat_jid,
     settings: r.settings ?? {},
   };
+}
+
+/** Embrulha o provedor para contar quantas mensagens o bot mandou durante uma tarefa. */
+function countingSends(wa: WhatsAppProvider, onSend: () => void): WhatsAppProvider {
+  return new Proxy(wa, {
+    get(target, prop, receiver) {
+      const value = Reflect.get(target, prop, receiver);
+      if (typeof value !== 'function') return value;
+      if (typeof prop === 'string' && prop.startsWith('send')) {
+        return async (...args: unknown[]) => {
+          const r = await value.apply(target, args);
+          onSend();
+          return r;
+        };
+      }
+      return value.bind(target);
+    },
+  });
 }

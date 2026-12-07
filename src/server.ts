@@ -47,12 +47,22 @@ export function buildServer(runtime: Runtime, opts: { secret: string; logger?: P
 
       const payload: Payload = { jsonData: '' };
       if (req.isMultipart()) {
-        for await (const part of req.parts()) {
-          if (part.type === 'file') {
-            payload.file = { data: await part.toBuffer(), mime: part.mimetype, filename: part.filename };
-          } else if (part.fieldname === 'jsonData') {
-            payload.jsonData = String(part.value);
+        try {
+          for await (const part of req.parts()) {
+            if (part.type === 'file') {
+              try {
+                payload.file = { data: await part.toBuffer(), mime: part.mimetype, filename: part.filename };
+              } catch (err) {
+                // Arquivo grande demais ou cortado no meio: segue sem a foto em vez de perder a mensagem.
+                req.log.warn({ err: String(err), mime: part.mimetype }, 'falha ao ler o arquivo do webhook; segue sem ele');
+              }
+            } else if (part.fieldname === 'jsonData') {
+              payload.jsonData = String(part.value);
+            }
           }
+        } catch (err) {
+          req.log.warn({ err: String(err), temJson: payload.jsonData.length > 0, temArquivo: !!payload.file }, 'falha ao ler o webhook (multipart)');
+          if (!payload.jsonData) return reply.code(400).send({ ok: false, error: 'multipart inválido' });
         }
       } else {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -72,6 +82,13 @@ export function buildServer(runtime: Runtime, opts: { secret: string; logger?: P
         return reply.code(400).send({ ok: false, error: 'jsonData inválido' });
       }
       const msg = parseWhatsmeowEvent(raw, payload.file);
+      if (msg?.type === 'image') {
+        // Toda foto que chega fica no log (sem a legenda), para sabermos se a AvisaAPI entregou.
+        req.log.info(
+          { chat: msg.chatJid, messageId: msg.id, temLegenda: msg.text.length > 0, temArquivo: !!payload.file, bytes: payload.file?.data.length ?? 0 },
+          'foto recebida',
+        );
+      }
       if (!msg) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const r: any = raw;
