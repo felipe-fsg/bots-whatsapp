@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { world, type World } from './helpers.js';
+import { GROUP, world, type World } from './helpers.js';
 import { weeklyCheck } from '../src/features/inativos/index.js';
 import { curiarJob, periodOf } from '../src/features/curiar/index.js';
 
@@ -411,5 +411,71 @@ describe('#ban', () => {
     await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:05:00Z', text: '#BAN', quoted: quoted(BRUNO) });
     expect(removed).toEqual([`${BRUNO}@s.whatsapp.net`]);
     expect(w.wa.last()).toContain('*Bruno* foi removido(a) do grupo');
+  });
+});
+
+describe('#superban', () => {
+  const quoted = (phone: string) => ({ id: 'X1', participant: `${phone}@s.whatsapp.net` });
+  const m = (phone: string, admin = false) => ({ jid: `${phone}@s.whatsapp.net`, phone, admin });
+
+  it('tira a pessoa de todos os grupos da comunidade em que o bot é admin e avisa dos outros', async () => {
+    w = await world();
+    await w.sql`update wa_connections set own_phone = ${BOT}`;
+    w.runtime.invalidate();
+    const groups = [
+      { jid: GROUP, name: 'Rolês', isParent: false, isAnnounce: false, members: [m(ADMIN), m(BRUNO), m(BOT, true)] },
+      { jid: 'trilhas@g.us', name: 'Trilhas', isParent: false, isAnnounce: false, members: [m(BRUNO), m(BOT, true)] },
+      { jid: 'festas@g.us', name: 'Festas', isParent: false, isAnnounce: false, members: [m(BRUNO), m(BOT)] },
+      { jid: 'chefes@g.us', name: 'Chefes', isParent: false, isAnnounce: false, members: [m(BRUNO, true), m(BOT, true)] },
+      { jid: 'livros@g.us', name: 'Livros', isParent: false, isAnnounce: false, members: [m(ANA), m(BOT, true)] },
+      { jid: 'com@g.us', name: 'Turma', isParent: true, isAnnounce: false, members: [] },
+    ];
+    const removed: [string, string][] = [];
+    Object.assign(w.wa, {
+      communityGroups: async () => ({ parentJid: 'com@g.us', name: 'Turma', groups }),
+      removeParticipant: async (chat: string, jid: string) => {
+        removed.push([chat, jid]);
+        const g = groups.find((x) => x.jid === chat)!;
+        g.members = g.members.filter((x) => x.jid !== jid);
+      },
+    });
+    w.wa.members = groups[0]!.members;
+
+    await w.send({ phone: ANA, name: 'Ana', at: '2026-11-09T15:00:00Z', text: '#superban', quoted: quoted(BRUNO) });
+    expect(w.wa.last()).toContain('Só os admins');
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:01:00Z', text: '#superban' });
+    expect(w.wa.last()).toContain('respondendo');
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:02:00Z', text: '#superban', quoted: quoted(BOT) });
+    expect(w.wa.last()).toContain('mim mesmo');
+
+    await w.send({ phone: BRUNO, name: 'Bruno', at: '2026-11-09T15:03:00Z', text: 'oi' });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:04:00Z', text: '#Super Ban', quoted: quoted(BRUNO) });
+    expect(removed).toEqual([
+      [GROUP, `${BRUNO}@s.whatsapp.net`],
+      ['trilhas@g.us', `${BRUNO}@s.whatsapp.net`],
+    ]);
+    const r = w.wa.last();
+    expect(r).toContain('*Bruno* foi removido(a) de 2 grupos da comunidade *Turma*');
+    expect(r).toContain('• *Rolês*\n• *Trilhas*');
+    expect(r).toContain('Não sou admin destes grupos');
+    expect(r).toContain('• *Festas*');
+    expect(r).toContain('admin destes grupos, então não mexi:\n• *Chefes*');
+    expect(r).not.toContain('Livros');
+  });
+
+  it('grupo fora de comunidade e AvisaAPI que diz que tirou mas não tira', async () => {
+    w = await world();
+    await w.sql`update wa_connections set own_phone = ${BOT}`;
+    w.runtime.invalidate();
+    Object.assign(w.wa, { communityGroups: async () => null, removeParticipant: async () => {} });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:00:00Z', text: '#superban', quoted: quoted(BRUNO) });
+    expect(w.wa.last()).toContain('não faz parte* de uma Comunidade');
+
+    const groups = [{ jid: GROUP, name: 'Rolês', isParent: false, isAnnounce: false, members: [m(BRUNO), m(BOT, true)] }];
+    Object.assign(w.wa, { communityGroups: async () => ({ parentJid: 'com@g.us', groups }) });
+    await w.send({ phone: ADMIN, name: 'Felipe', at: '2026-11-09T15:01:00Z', text: '#superban', mentions: [`${BRUNO}@s.whatsapp.net`] });
+    expect(w.wa.last()).toContain('Não consegui remover');
+    expect(w.wa.last()).toContain('o WhatsApp não removeu destes');
+    expect(w.wa.last()).toContain('• *Rolês*');
   });
 });

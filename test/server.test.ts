@@ -126,6 +126,37 @@ describe('AvisaClient.communityOf', () => {
   });
 });
 
+describe('AvisaClient.communityGroups', () => {
+  it('lista os grupos da mesma comunidade com os membros', async () => {
+    const groups = [
+      { JID: 'sub@g.us', Name: 'Rolês', LinkedParentJID: 'com@g.us', Participants: [{ JID: '5511911111111@s.whatsapp.net', IsAdmin: true }] },
+      { JID: 'com@g.us', Name: 'Turma', IsParent: true, LinkedParentJID: '' },
+      { JID: 'avisos@g.us', Name: 'Turma', LinkedParentJID: 'com@g.us', IsDefaultSubGroup: true },
+      { JID: 'outra@g.us', Name: 'Outra', LinkedParentJID: 'x@g.us' },
+      { JID: 'solto@g.us', Name: 'Solto', LinkedParentJID: '' },
+    ];
+    let n = 0;
+    const fake = (async () => {
+      n++;
+      return new Response(JSON.stringify({ data: { Groups: groups } }));
+    }) as unknown as typeof fetch;
+    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake);
+    const r = await c.communityGroups('sub@g.us');
+    expect(r?.parentJid).toBe('com@g.us');
+    expect(r?.name).toBe('Turma');
+    expect(r?.groups.map((g) => [g.jid, g.isParent, g.isAnnounce])).toEqual([
+      ['sub@g.us', false, false],
+      ['com@g.us', true, false],
+      ['avisos@g.us', false, true],
+    ]);
+    expect(r?.groups[0]!.members[0]).toMatchObject({ phone: '5511911111111', admin: true });
+    expect(await c.communityGroups('solto@g.us')).toBeNull();
+    expect(n).toBe(1);
+    await c.communityGroups('sub@g.us', true);
+    expect(n).toBe(2);
+  });
+});
+
 describe('AvisaClient lista de grupos', () => {
   it('guarda a lista e não consulta de novo a cada grupo', async () => {
     let n = 0;

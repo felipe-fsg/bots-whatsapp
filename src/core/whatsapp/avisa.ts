@@ -1,4 +1,4 @@
-import type { CommunityInfo, GroupMember, WhatsAppProvider } from '../types.js';
+import type { CommunityGroups, CommunityInfo, GroupMember, WhatsAppProvider } from '../types.js';
 import { digits } from '../phone.js';
 
 /** Cliente da AvisaAPI para um número de WhatsApp. */
@@ -184,10 +184,28 @@ export class AvisaClient implements WhatsAppProvider {
     return { parentJid, ...(name ? { name } : {}), ...(groupName ? { groupName } : {}), announceJid: announce ? String(announce.JID) : null, ...(botIsAdmin === undefined ? {} : { botIsAdmin }) };
   }
 
-  /** A AvisaAPI devolve todos os grupos do número; pode levar ~30 s. */
-  async listGroupMembers(chatJid: string): Promise<GroupMember[]> {
+  /** Grupos da mesma comunidade (LinkedParentJID igual), mais a própria comunidade se aparecer na lista. */
+  async communityGroups(chatJid: string, fresh = false): Promise<CommunityGroups | null> {
+    if (fresh) this.groupCache = undefined;
     const groups = await this.groups();
-    const group = groups.find((g) => g.JID === chatJid);
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    const parentOf = (g: any) => str(g?.LinkedParentJID) ?? str(g?.GroupLinkedParent?.LinkedParentJID) ?? str(g?.linkedParentJid) ?? str(g?.linkedParent);
+    const isDefault = (g: any) => g?.IsDefaultSubGroup === true || g?.GroupIsDefaultSub?.IsDefaultSubGroup === true || g?.isDefaultSubGroup === true;
+    const nameOf = (g: any) => str(g?.Name) ?? str(g?.GroupName?.Name);
+    const parentJid = parentOf(groups.find((g) => g.JID === chatJid));
+    if (!parentJid) return null;
+    const name = nameOf(groups.find((g) => g.JID === parentJid));
+    const list = groups
+      .filter((g) => g.JID === parentJid || parentOf(g) === parentJid)
+      .map((g) => {
+        const n = nameOf(g);
+        return { jid: String(g.JID), ...(n ? { name: n } : {}), isParent: g.JID === parentJid, isAnnounce: isDefault(g), members: AvisaClient.members(g) };
+      });
+    return { parentJid, ...(name ? { name } : {}), groups: list };
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  private static members(group: any): GroupMember[] {
     return (group?.Participants ?? []).map((p: any) => ({
       jid: String(p.JID ?? ''),
       lid: p.LID ? String(p.LID) : undefined,
@@ -195,5 +213,11 @@ export class AvisaClient implements WhatsAppProvider {
       admin: p.IsAdmin === true || p.IsSuperAdmin === true,
       ...(String(p.DisplayName ?? p.PushName ?? p.Name ?? '').trim() ? { name: String(p.DisplayName ?? p.PushName ?? p.Name).trim() } : {}),
     }));
+  }
+
+  /** A AvisaAPI devolve todos os grupos do número; pode levar ~30 s. */
+  async listGroupMembers(chatJid: string): Promise<GroupMember[]> {
+    const groups = await this.groups();
+    return AvisaClient.members(groups.find((g) => g.JID === chatJid));
   }
 }
