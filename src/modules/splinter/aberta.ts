@@ -14,11 +14,11 @@ import * as P from './prompts.js';
 
 /** Categorias quando o bot nunca teve desafio para copiar. Pose começa desligada: precisa de admin postando. */
 export const OPEN_DEFAULT_RULES: Omit<Rule, 'id'>[] = [
-  { category: 'Treino', hashtag: '#treino', kind: 'treino', points: 3, max_per_day: 1, active: true },
-  { category: 'Alimentação', hashtag: '#comida', kind: 'comida', points: 1, max_per_day: 1, active: true },
-  { category: 'Hidratação', hashtag: '#agua', kind: 'outro', points: 1, max_per_day: 1, active: true },
-  { category: 'Cardio', hashtag: '#cardio', kind: 'outro', points: 1, max_per_day: 1, active: true },
-  { category: 'Pose do dia', hashtag: '#pose', kind: 'pose', points: 1, max_per_day: 1, active: false },
+  { category: 'Treino', hashtag: '#treino', kind: 'treino', points: 3, max_per_day: 1, max_per_week: null, active: true },
+  { category: 'Alimentação', hashtag: '#comida', kind: 'comida', points: 1, max_per_day: 1, max_per_week: null, active: true },
+  { category: 'Hidratação', hashtag: '#agua', kind: 'outro', points: 1, max_per_day: 1, max_per_week: null, active: true },
+  { category: 'Cardio', hashtag: '#cardio', kind: 'outro', points: 1, max_per_day: 1, max_per_week: null, active: true },
+  { category: 'Pose do dia', hashtag: '#pose', kind: 'pose', points: 1, max_per_day: 1, max_per_week: null, active: false },
 ];
 
 export const OPEN_DEFAULT_SETTINGS: Partial<Challenge> = {

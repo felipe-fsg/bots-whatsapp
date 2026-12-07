@@ -16,6 +16,7 @@ import {
   inPeriod,
   parseCommand,
   parseVerdict,
+  weekLimit,
   type Command,
   type Decision,
 } from './rules.js';
@@ -153,7 +154,7 @@ async function checkinOne(
   let d: Decision = decide(rule, ch, {
     duplicatePhoto: await repo.photoUsed(ctx.bot.id, sha, msg.id),
     sameDay: await repo.countSameDay(ch.id, participant.id, rule.category, day),
-    sameWeek: rule.kind === 'treino' ? await repo.countWorkoutsWeek(ch.id, participant.id, day) : 0,
+    sameWeek: weekLimit(rule, ch) > 0 ? await repo.countCategoryWeek(ch.id, participant.id, rule.category, day) : 0,
   });
 
   // a IA olha a foto uma vez só, mesmo que ela valha nas duas competições
@@ -198,6 +199,7 @@ async function checkinOne(
       ...d,
       aiWhy: analysis?.replace(/^[A-Z_]+ - /, '') ?? '',
       ch,
+      weekLimit: weekLimit(rule, ch),
     });
   }
   return null;
@@ -360,7 +362,7 @@ async function runCommand(ctx: BotContext, repo: SplinterRepo, ch: Challenge, ms
     case 'atividades':
       return ctx.reply(activitiesText(ch, await repo.rules(ch.id)));
     case 'ativar':
-      return toggleActivities(ctx, repo, ch, msg, cmd.on, cmd.names);
+      return toggleActivities(ctx, repo, ch, msg, cmd.on, cmd.names, others);
     case 'pausar':
       return togglePause(ctx, repo, ch, msg, cmd.on);
     case 'reiniciar':

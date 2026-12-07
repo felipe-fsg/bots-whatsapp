@@ -26,7 +26,7 @@ export function inPeriod(day: string, time: string, ch: Pick<Challenge, 'starts_
 export interface Counts {
   /** Check-ins não recusados da mesma categoria no mesmo dia. */
   sameDay: number;
-  /** Treinos não recusados na mesma semana (segunda a domingo). */
+  /** Check-ins não recusados da mesma categoria na mesma semana (segunda a domingo). */
   sameWeek: number;
   duplicatePhoto: boolean;
 }
@@ -40,7 +40,7 @@ export interface Decision {
 export const REASONS = {
   duplicate: 'Foto já usada antes',
   dailyLimit: 'Categoria já pontuada hoje',
-  weeklyLimit: 'Limite semanal de treinos atingido',
+  weeklyLimit: 'Limite semanal atingido',
   foodUnhealthy: 'IA: prato não saudável',
   foodUnsure: 'IA: não foi possível confirmar',
   poseDifferent: 'IA: pose diferente da pose do dia',
@@ -51,8 +51,18 @@ export const REASONS = {
 } as const;
 
 /** Regras do desafio para uma foto com hashtag válida, de participante inscrito e dentro do prazo. */
+/**
+ * Quantos check-ins da categoria valem por semana (0 = sem limite). Cada atividade tem o seu,
+ * dado no #ativar (#ativar treino 5); sem número, valem os 7 dias.
+ */
+export function weekLimit(rule: Pick<Rule, 'kind' | 'max_per_week'>, _ch?: unknown): number {
+  const n = rule.max_per_week ?? 0;
+  return n > 0 && n < 7 ? n : 0;
+}
+
 export function decide(rule: Rule, ch: Pick<Challenge, 'require_location' | 'max_workouts_week'>, c: Counts): Decision {
-  const weekly = rule.kind === 'treino' && ch.max_workouts_week > 0 && c.sameWeek >= ch.max_workouts_week;
+  const limit = weekLimit(rule, ch);
+  const weekly = limit > 0 && c.sameWeek >= limit;
   if (c.duplicatePhoto) return { status: 'recusado', reason: REASONS.duplicate, points: 0 };
   if (c.sameDay >= Math.max(1, rule.max_per_day)) return { status: 'recusado', reason: REASONS.dailyLimit, points: 0 };
   if (weekly) return { status: 'recusado', reason: REASONS.weeklyLimit, points: 0 };
