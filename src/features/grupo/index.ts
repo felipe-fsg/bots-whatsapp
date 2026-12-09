@@ -23,8 +23,10 @@ export const grupo: BotModule = {
       result = await ctx.wa.setAdminsOnly(msg.chatJid, close, trace);
     } catch (err) {
       ctx.log.warn({ err: String(err), trace }, close ? 'fechargrupo: não consegui fechar o grupo' : 'abrirgrupo: não consegui abrir o grupo');
+      const why = motivo(trace, String(err));
       await ctx.reply(
-        `🛡️ Não consegui ${close ? 'fechar' : 'abrir'} o grupo sozinho (o número do bot precisa ser admin do grupo). Admins, mudem pelo WhatsApp em Dados do grupo > Configurações do grupo > Enviar mensagens, por favor.`,
+        `🛡️ Não consegui ${close ? 'fechar' : 'abrir'} o grupo sozinho (o número do bot precisa ser admin do grupo). Admins, mudem pelo WhatsApp em Dados do grupo > Configurações do grupo > Enviar mensagens, por favor.` +
+          (why ? `\n\n🔧 Detalhe técnico: ${why}` : ''),
       );
       return true;
     }
@@ -44,3 +46,23 @@ export const grupo: BotModule = {
     return true;
   },
 };
+
+/**
+ * Resumo curto do que a AvisaAPI respondeu em cada tentativa, para o admin mandar ao suporte
+ * sem precisar abrir os logs do servidor. Ex.: "announce: erro 404 | update: aceitou, mas o grupo continua aberto".
+ */
+export function motivo(trace: string[], err: string): string {
+  const parts = trace.map((t) => {
+    const path = /^\/group\/(\w+)/.exec(t)?.[1] ?? '?';
+    const after = /IsAnnounce depois = (.*)$/.exec(t)?.[1];
+    if (after === 'true' || after === 'false') {
+      return `${path}: aceitou, mas o grupo continua ${after === 'true' ? 'fechado' : 'aberto'}`;
+    }
+    if (after) return `${path}: aceitou, ${after.slice(0, 80)}`;
+    const status = /respondeu (\d{3})/.exec(t)?.[1];
+    if (status) return `${path}: erro ${status}`;
+    return `${path}: ${t.replace(/^[^:]*:\s*(Error:\s*)?/, '').slice(0, 80)}`;
+  });
+  if (!parts.length) return err.replace(/^Error:\s*/, '').slice(0, 120);
+  return parts.join(' | ');
+}

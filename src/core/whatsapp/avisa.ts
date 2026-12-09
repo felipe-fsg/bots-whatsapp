@@ -117,8 +117,12 @@ export class AvisaClient implements WhatsAppProvider {
         if (r?.status === false || r?.success === false || r?.data?.success === false || code >= 400) {
           throw new Error(JSON.stringify(r).slice(0, 300));
         }
-        this.groupCache = undefined; // conferir na lista nova, não na guardada
-        const now = await this.isAdminsOnly(chatJid).catch((err) => `erro na lista: ${String(err).slice(0, 150)}`);
+        let now = await this.freshAdminsOnly(chatJid);
+        if (typeof now === 'boolean' && now !== on) {
+          // o WhatsApp pode demorar um pouco para mostrar a mudança na lista: confere de novo antes de desistir
+          await sleep(this.retryWaits[0] ?? 0);
+          now = await this.freshAdminsOnly(chatJid);
+        }
         trace.push(`${a.path}: respondeu ${JSON.stringify(r).slice(0, 300)}; IsAnnounce depois = ${String(now)}`);
         if (now === on) {
           this.announceRoute = i;
@@ -134,6 +138,13 @@ export class AvisaClient implements WhatsAppProvider {
   }
 
   private announceRoute?: number;
+
+  /** Consulta a lista de grupos de novo (não a guardada, nem uma consulta que já estava a caminho). */
+  private async freshAdminsOnly(chatJid: string): Promise<boolean | undefined | string> {
+    if (this.groupFetch) await this.groupFetch.catch(() => {});
+    this.groupCache = undefined;
+    return this.isAdminsOnly(chatJid).catch((err) => `erro na lista: ${String(err).slice(0, 150)}`);
+  }
 
   /** true se só admins mandam mensagens; undefined se a AvisaAPI não informar. */
   private async isAdminsOnly(chatJid: string): Promise<boolean | undefined> {

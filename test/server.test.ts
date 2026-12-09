@@ -95,8 +95,48 @@ describe('AvisaClient.setAdminsOnly', () => {
       url.endsWith('/group/list')
         ? new Response(JSON.stringify({ data: { Groups: [{ JID: '123@g.us', IsAnnounce: false }] } }))
         : new Response(JSON.stringify({ status: true }))) as unknown as typeof fetch;
-    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake);
+    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake, [0, 0]);
     await expect(c.setAdminsOnly('123@g.us', true)).rejects.toThrow('não mudou o grupo');
+  });
+
+  it('confere de novo quando a lista demora para mostrar o grupo fechado', async () => {
+    let lists = 0;
+    let posts = 0;
+    const fake = (async (url: string) => {
+      if (!url.endsWith('/group/list')) return posts++, new Response(JSON.stringify({ status: true }));
+      lists++;
+      return new Response(JSON.stringify({ data: { Groups: [{ JID: '123@g.us', IsAnnounce: lists > 1 }] } }));
+    }) as unknown as typeof fetch;
+    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake, [0, 0]);
+    expect(await c.setAdminsOnly('123@g.us', true)).toBe('ok');
+    expect(lists).toBe(2);
+    expect(posts).toBe(1); // a primeira rota já tinha funcionado
+  });
+
+  it('confere numa lista nova, não numa consulta antiga que ainda estava a caminho', async () => {
+    let announce = false;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let lists = 0;
+    let posts = 0;
+    const fake = (async (url: string) => {
+      if (url.endsWith('/group/list')) {
+        const snapshot = announce;
+        if (++lists === 1) await gate; // consulta antiga, feita antes de fechar
+        return new Response(JSON.stringify({ data: { Groups: [{ JID: '123@g.us', IsAnnounce: snapshot }] } }));
+      }
+      announce = true;
+      posts++;
+      return new Response(JSON.stringify({ status: true }));
+    }) as unknown as typeof fetch;
+    const c = new AvisaClient('https://api.exemplo/api', 'tok', fake, [0, 0]);
+    const old = c.communityOf('123@g.us').catch(() => null);
+    const closing = c.setAdminsOnly('123@g.us', true);
+    await new Promise((r) => setTimeout(r, 10));
+    release();
+    await old;
+    expect(await closing).toBe('ok');
+    expect(posts).toBe(1);
   });
 
   it('diz "unverified" quando a AvisaAPI aceita mas a lista não traz o grupo', async () => {
