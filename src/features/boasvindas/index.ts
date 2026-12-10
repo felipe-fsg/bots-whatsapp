@@ -1,7 +1,7 @@
 import type { BotContext, BotModule, InboundMessage } from '../../core/types.js';
 import { digits } from '../../core/phone.js';
 import { realPhones } from '../../core/members.js';
-import { purgeDeparted, trackDepartures } from './saidas.js';
+import { purgeDeparted, trackDepartures, trackFormerMembers } from './saidas.js';
 
 /** Mensagem padrão de boas-vindas. {nome} vira o nome de quem entrou. */
 export const DEFAULT_WELCOME = `👋 Seja bem-vindo(a)!
@@ -134,7 +134,14 @@ export async function checkMembers(ctx: BotContext): Promise<void> {
   try {
     const known = (await ctx.sql<{ n: number }[]>`select count(*)::int as n from group_members where bot_id = ${ctx.bot.id}`)[0]!.n + gone.length;
     const ids = members.flatMap((m) => [m.lid, m.jid].filter((x): x is string => !!x));
-    await trackDepartures(ctx, gone.map((g) => g.member_key), known, ids, [...members.map((m) => digits(m.phone)), ...(await realPhones(ctx, members))]);
+    const real = await realPhones(ctx, members);
+    const phones = [...members.map((m) => digits(m.phone)), ...real];
+    await trackDepartures(ctx, gone.map((g) => g.member_key), known, ids, phones);
+    // Quem já tinha saído antes: só confere se o bot sabe o telefone de quase todo mundo do grupo,
+    // senão alguém que está no grupo (só com LID) poderia parecer ex-membro.
+    const unknown = real.filter((p) => !p).length;
+    if (unknown <= members.length * 0.1) await trackFormerMembers(ctx, phones);
+    else ctx.log.warn({ unknown, total: members.length }, 'saídas: telefones desconhecidos demais; não confiro ex-membros antigos');
     await purgeDeparted(ctx);
   } catch (err) {
     ctx.log.warn({ err: String(err) }, 'saídas: falhou ao anotar ou apagar dados de quem saiu');
