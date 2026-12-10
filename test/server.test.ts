@@ -163,6 +163,9 @@ describe('AvisaClient.communityOf', () => {
     expect(await c.communityOf('sub@g.us', '5511999990000')).toEqual({ parentJid: 'com@g.us', name: 'Turma', groupName: 'Rolês', announceJid: 'avisos@g.us', botIsAdmin: true });
     expect(await c.communityOf('sub@g.us', '5511888880000')).toMatchObject({ announceJid: 'avisos@g.us' });
     expect(await c.communityOf('solto@g.us')).toBeNull();
+    await expect(c.communityOf('outro@g.us')).rejects.toThrow('não aparece na lista');
+    const vazio = (async () => new Response(JSON.stringify({ status: true, data: { code: 500, data: [], success: true } }))) as unknown as typeof fetch;
+    await expect(new AvisaClient('https://api.exemplo/api', 'tok', vazio).communityOf('sub@g.us')).rejects.toThrow('não devolveu a lista');
   });
 });
 
