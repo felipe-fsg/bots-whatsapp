@@ -189,6 +189,43 @@ async function command(ctx: BotContext, msg: InboundMessage, arg: string): Promi
   }
 }
 
+/**
+ * #limpar (admins): apaga na hora, sem esperar as 48 h, os dados pessoais de quem tem cadastro
+ * no grupo mas não está mais na lista de membros.
+ */
+async function cleanNow(ctx: BotContext, msg: InboundMessage): Promise<void> {
+  if (!(await ctx.isAdmin(msg.senderPhone))) {
+    await ctx.reply('🛡️ Só os admins podem usar o #limpar.');
+    return;
+  }
+  let members: Awaited<ReturnType<typeof ctx.wa.listGroupMembers>> = [];
+  try {
+    members = await ctx.wa.listGroupMembers(ctx.bot.chatJid);
+  } catch (err) {
+    ctx.log.warn({ err: String(err) }, '#limpar: não consegui listar o grupo');
+  }
+  if (!members.length) {
+    await ctx.reply('⚠️ Não consegui a lista de membros do grupo agora, então não apaguei nada. Tente de novo em alguns minutos.');
+    return;
+  }
+  const real = await realPhones(ctx, members);
+  const unknown = real.filter((p) => !p).length;
+  if (unknown > members.length * 0.1) {
+    await ctx.reply(`⚠️ Não sei o telefone de ${unknown} dos ${members.length} membros, então não dá para ter certeza de quem saiu. Não apaguei nada.`);
+    return;
+  }
+  const phones = [...members.map((m) => digits(m.phone)), ...real];
+  const ids = members.flatMap((m) => [m.lid, m.jid].filter((x): x is string => !!x));
+  await trackDepartures(ctx, [], 0, ids, phones);
+  await trackFormerMembers(ctx, phones);
+  const n = await purgeDeparted(ctx, 0);
+  await ctx.reply(
+    n
+      ? `🧹 Pronto! Apaguei os dados de ${n} ${n === 1 ? 'pessoa que já saiu' : 'pessoas que já saíram'} do grupo (aniversário, Instagram, estado civil e outros cadastros).`
+      : '🧹 Tudo limpo: não achei dados de ninguém que já saiu do grupo.',
+  );
+}
+
 /** Boas-vindas: quando alguém entra no grupo, pede a apresentação. Função do núcleo. */
 export const boasvindas: BotModule = {
   id: 'boasvindas',
@@ -199,6 +236,10 @@ export const boasvindas: BotModule = {
       return true;
     }
     if (msg.type !== 'text') return false;
+    if (/^#limpar\s*$/.test(msg.text.trim())) {
+      await cleanNow(ctx, msg);
+      return true;
+    }
     // #ativarboasvindas / #desativarboasvindas (também "#ativar boas vindas", "#ligarboasvindas"...).
     const toggle = /^[#!](ativar|desativar|ligar|desligar) ?boas[-\s]?vindas(?![\p{L}\p{N}])/iu.exec(msg.text.trim());
     if (toggle) {

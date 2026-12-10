@@ -80,10 +80,10 @@ export async function trackFormerMembers(ctx: BotContext, presentPhones: string[
 }
 
 /** Apaga os dados pessoais, neste grupo, de quem saiu há mais de 48 h. Devolve quantas pessoas foram apagadas. */
-export async function purgeDeparted(ctx: BotContext): Promise<number> {
+export async function purgeDeparted(ctx: BotContext, afterHours = PURGE_AFTER_HOURS): Promise<number> {
   const rows = await ctx.sql<{ member_key: string }[]>`
     select member_key from departed_members
-    where bot_id = ${ctx.bot.id} and left_at <= now() - make_interval(hours => ${PURGE_AFTER_HOURS})`;
+    where bot_id = ${ctx.bot.id} and left_at <= now() - make_interval(hours => ${afterHours})`;
   let n = 0;
   for (const { member_key } of rows) {
     // Saiu sem telefone conhecido (só LID): tenta de novo descobrir o telefone.
