@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { GROUP, world, type World } from './helpers.js';
+import { motivo } from '../src/features/grupo/index.js';
 
 const ADMIN = '5511900000001';
 const ANA = '5511911111111';
@@ -33,5 +34,19 @@ describe('#fechargrupo / #abrirgrupo', () => {
       [GROUP, true],
       [GROUP, false],
     ]);
+  });
+});
+
+describe('motivo do #fechargrupo que falhou', () => {
+  it('resume o que cada rota da AvisaAPI respondeu', () => {
+    const trace = [
+      '/group/announce: Error: AvisaAPI POST /group/announce respondeu 404: not found',
+      '/group/update: respondeu {"status":true}; IsAnnounce depois = false',
+      '/group/settings: Error: {"status":false,"message":"not admin"}',
+    ];
+    expect(motivo(trace, 'Error: x')).toBe(
+      'announce: erro 404 | update: aceitou, mas o grupo continua aberto | settings: {"status":false,"message":"not admin"}',
+    );
+    expect(motivo([], 'Error: provedor não muda a configuração do grupo')).toBe('provedor não muda a configuração do grupo');
   });
 });
