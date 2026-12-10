@@ -88,3 +88,60 @@ describe('saídas do grupo (LGPD)', () => {
     expect(await w.sql`select 1 from departed_members`).toHaveLength(0);
   });
 });
+
+describe('saídas antigas (antes da limpeza existir)', () => {
+  let w: World;
+  beforeEach(async () => {
+    w = await world();
+  });
+  afterAll(async () => {
+    await w?.sql.end();
+  });
+
+  it('anota e apaga, depois de 48 h, cadastros de quem não está mais no grupo', async () => {
+    const bot = (await w.runtime.activeBots())[0]!;
+    const c = w.runtime.context(bot);
+    const members = [1, 4, 5, 6].map((i) => ({ jid: `${i}@lid`, lid: `${i}@lid`, phone: `551190000000${i}` }));
+    w.wa.members = members;
+    await checkMembers(c); // primeira vez
+    // Bia saiu antes da limpeza existir; Caio (membro) também tem cadastro
+    await w.sql`insert into member_instagram (bot_id, phone, handle) values (${bot.id}, '5511933334444', 'bia'), (${bot.id}, '5511900000004', 'caio')`;
+    await w.sql`insert into birthdays (bot_id, member_key, phone, day, month) values (${bot.id}, '33334444', '5511933334444', 1, 2)`;
+    await checkMembers(c);
+    expect((await w.sql`select member_key from departed_members`).map((r) => r.member_key)).toEqual(['33334444']);
+    await checkMembers(c);
+    expect(await w.sql`select 1 from member_instagram where handle = 'bia'`).toHaveLength(1);
+    await w.sql`update departed_members set left_at = now() - interval '49 hours'`;
+    await checkMembers(c);
+    expect(await w.sql`select handle from member_instagram`).toEqual([{ handle: 'caio' }]);
+    expect(await w.sql`select 1 from birthdays`).toHaveLength(0);
+    expect(await w.sql`select 1 from departed_members`).toHaveLength(0);
+  });
+});
+
+describe('#limpar', () => {
+  let w: World;
+  beforeEach(async () => {
+    w = await world();
+  });
+  afterAll(async () => {
+    await w?.sql.end();
+  });
+
+  it('admin apaga na hora os dados de quem já saiu; não admin não pode', async () => {
+    const bot = (await w.runtime.activeBots())[0]!;
+    w.wa.members = [1, 4, 5].map((i) => ({ jid: `${i}@lid`, lid: `${i}@lid`, phone: `551190000000${i}` }));
+    w.wa.members.push({ jid: '9@lid', lid: '9@lid', phone: '5511911111111' });
+    await w.sql`insert into member_instagram (bot_id, phone, handle) values (${bot.id}, '5511933334444', 'bia'), (${bot.id}, '5511900000004', 'caio')`;
+    await w.sql`insert into birthdays (bot_id, member_key, phone, day, month) values (${bot.id}, '33334444', '5511933334444', 1, 2)`;
+    const at = '2026-11-09T12:00:00Z';
+    await w.send({ phone: '5511911111111', at, text: '#limpar' });
+    expect(w.wa.last()).toContain('Só os admins');
+    await w.send({ phone: '5511900000001', at, text: '#limpar' });
+    expect(w.wa.last()).toContain('Apaguei os dados de 1 pessoa');
+    expect(await w.sql`select handle from member_instagram`).toEqual([{ handle: 'caio' }]);
+    expect(await w.sql`select 1 from birthdays`).toHaveLength(0);
+    await w.send({ phone: '5511900000001', at, text: '#limpar' });
+    expect(w.wa.last()).toContain('Tudo limpo');
+  });
+});

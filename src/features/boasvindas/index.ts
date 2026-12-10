@@ -1,7 +1,7 @@
 import type { BotContext, BotModule, InboundMessage } from '../../core/types.js';
 import { digits } from '../../core/phone.js';
 import { realPhones } from '../../core/members.js';
-import { purgeDeparted, trackDepartures } from './saidas.js';
+import { purgeDeparted, trackDepartures, trackFormerMembers } from './saidas.js';
 
 /** Mensagem padrão de boas-vindas. {nome} vira o nome de quem entrou. */
 export const DEFAULT_WELCOME = `👋 Seja bem-vindo(a)!
@@ -134,7 +134,14 @@ export async function checkMembers(ctx: BotContext): Promise<void> {
   try {
     const known = (await ctx.sql<{ n: number }[]>`select count(*)::int as n from group_members where bot_id = ${ctx.bot.id}`)[0]!.n + gone.length;
     const ids = members.flatMap((m) => [m.lid, m.jid].filter((x): x is string => !!x));
-    await trackDepartures(ctx, gone.map((g) => g.member_key), known, ids, [...members.map((m) => digits(m.phone)), ...(await realPhones(ctx, members))]);
+    const real = await realPhones(ctx, members);
+    const phones = [...members.map((m) => digits(m.phone)), ...real];
+    await trackDepartures(ctx, gone.map((g) => g.member_key), known, ids, phones);
+    // Quem já tinha saído antes: só confere se o bot sabe o telefone de quase todo mundo do grupo,
+    // senão alguém que está no grupo (só com LID) poderia parecer ex-membro.
+    const unknown = real.filter((p) => !p).length;
+    if (unknown <= members.length * 0.1) await trackFormerMembers(ctx, phones);
+    else ctx.log.warn({ unknown, total: members.length }, 'saídas: telefones desconhecidos demais; não confiro ex-membros antigos');
     await purgeDeparted(ctx);
   } catch (err) {
     ctx.log.warn({ err: String(err) }, 'saídas: falhou ao anotar ou apagar dados de quem saiu');
@@ -182,6 +189,43 @@ async function command(ctx: BotContext, msg: InboundMessage, arg: string): Promi
   }
 }
 
+/**
+ * #limpar (admins): apaga na hora, sem esperar as 48 h, os dados pessoais de quem tem cadastro
+ * no grupo mas não está mais na lista de membros.
+ */
+async function cleanNow(ctx: BotContext, msg: InboundMessage): Promise<void> {
+  if (!(await ctx.isAdmin(msg.senderPhone))) {
+    await ctx.reply('🛡️ Só os admins podem usar o #limpar.');
+    return;
+  }
+  let members: Awaited<ReturnType<typeof ctx.wa.listGroupMembers>> = [];
+  try {
+    members = await ctx.wa.listGroupMembers(ctx.bot.chatJid);
+  } catch (err) {
+    ctx.log.warn({ err: String(err) }, '#limpar: não consegui listar o grupo');
+  }
+  if (!members.length) {
+    await ctx.reply('⚠️ Não consegui a lista de membros do grupo agora, então não apaguei nada. Tente de novo em alguns minutos.');
+    return;
+  }
+  const real = await realPhones(ctx, members);
+  const unknown = real.filter((p) => !p).length;
+  if (unknown > members.length * 0.1) {
+    await ctx.reply(`⚠️ Não sei o telefone de ${unknown} dos ${members.length} membros, então não dá para ter certeza de quem saiu. Não apaguei nada.`);
+    return;
+  }
+  const phones = [...members.map((m) => digits(m.phone)), ...real];
+  const ids = members.flatMap((m) => [m.lid, m.jid].filter((x): x is string => !!x));
+  await trackDepartures(ctx, [], 0, ids, phones);
+  await trackFormerMembers(ctx, phones);
+  const n = await purgeDeparted(ctx, 0);
+  await ctx.reply(
+    n
+      ? `🧹 Pronto! Apaguei os dados de ${n} ${n === 1 ? 'pessoa que já saiu' : 'pessoas que já saíram'} do grupo (aniversário, Instagram, estado civil e outros cadastros).`
+      : '🧹 Tudo limpo: não achei dados de ninguém que já saiu do grupo.',
+  );
+}
+
 /** Boas-vindas: quando alguém entra no grupo, pede a apresentação. Função do núcleo. */
 export const boasvindas: BotModule = {
   id: 'boasvindas',
@@ -192,6 +236,10 @@ export const boasvindas: BotModule = {
       return true;
     }
     if (msg.type !== 'text') return false;
+    if (/^#limpar\s*$/.test(msg.text.trim())) {
+      await cleanNow(ctx, msg);
+      return true;
+    }
     // #ativarboasvindas / #desativarboasvindas (também "#ativar boas vindas", "#ligarboasvindas"...).
     const toggle = /^[#!](ativar|desativar|ligar|desligar) ?boas[-\s]?vindas(?![\p{L}\p{N}])/iu.exec(msg.text.trim());
     if (toggle) {
