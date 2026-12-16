@@ -3,3 +3,7 @@ dist
 .env
 *.log
 logs/
+
+# sites extras do Caddy criados no servidor
+caddy-sites/*.caddy
+!caddy-sites/LEIA-ME.caddy

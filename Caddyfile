@@ -1,0 +1,7 @@
+# HTTPS automático (Let's Encrypt) para o domínio dos bots (DOMINIO no .env).
+{$DOMINIO} {
+	reverse_proxy app:3000
+}
+
+# Outros sistemas no mesmo servidor: um arquivo .caddy por site em caddy-sites/.
+import /etc/caddy/sites/*.caddy
