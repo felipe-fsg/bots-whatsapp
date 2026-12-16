@@ -34,9 +34,14 @@ services:
     ports:
       - "80:80"
       - "443:443"
-    command: caddy reverse-proxy --from ${DOMINIO} --to app:3000
+    # Caddyfile: o domínio dos bots + os sites extras em caddy-sites/ (ex.: o Portal do Funcionário)
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+    environment:
+      DOMINIO: ${DOMINIO}
     volumes:
       - caddy:/data
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy-sites:/etc/caddy/sites:ro
     depends_on:
       - app
 

@@ -14,6 +14,7 @@ interface ConnectionRow {
   token_env: string;
   forward_url: string | null;
   forward_chats: string[];
+  private_forward_url: string | null;
   own_phone: string | null;
   label: string;
 }
@@ -77,7 +78,7 @@ export class Runtime {
   private async load() {
     if (this.cache && Date.now() - this.cache.at < 30_000) return this.cache;
     const conns = await this.deps.sql<ConnectionRow[]>`
-      select id, label, provider, base_url, token_env, forward_url, forward_chats, own_phone from wa_connections`;
+      select id, label, provider, base_url, token_env, forward_url, forward_chats, private_forward_url, own_phone from wa_connections`;
     const bots = await this.deps.sql<BotRow[]>`
       select id, tenant_id, connection_id, name, module, chat_jid, settings from bots where active`;
     this.cache = { at: Date.now(), bots, conns: new Map(conns.map((c) => [c.id, c])) };
@@ -246,6 +247,11 @@ export class Runtime {
     }
     if (msg.type === 'join') this.deps.log.info({ chat: msg.chatJid, joined: msg.joined?.length ?? 0, bot: row?.name ?? null }, 'entrada no grupo');
     if (!row) {
+      // Conversa privada com o número: vai para private_forward_url (ex.: Portal do Funcionário), se houver.
+      if (!msg.isGroup && conn.private_forward_url && forward) {
+        forward(conn.private_forward_url).catch((err) => this.deps.log.warn({ err: String(err) }, 'falha ao repassar conversa privada'));
+        return 'forwarded';
+      }
       const wanted = conn.forward_chats.length === 0 || conn.forward_chats.includes(msg.chatJid);
       if (conn.forward_url && forward && wanted) {
         forward(conn.forward_url).catch((err) => this.deps.log.warn({ err: String(err) }, 'falha ao repassar mensagem'));

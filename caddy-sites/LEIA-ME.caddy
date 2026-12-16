@@ -1,0 +1,7 @@
+# Um arquivo .caddy por site extra neste servidor. Exemplo (Portal do Funcionário, repositório portal-rh):
+#
+# rh.gruposouzasilva.com.br {
+# 	reverse_proxy portal-rh:3000
+# }
+#
+# Depois de criar ou mudar um arquivo: docker compose restart caddy

@@ -22,6 +22,11 @@ agendador (croner) ──▶ tarefas de cada módulo (resumo às 4h, localizaç�
 - Mensagens de grupos sem bot são descartadas logo na entrada, sem gastar nada. Se a conexão tiver
   `forward_url`, elas são repassadas para lá (por exemplo, o bot de dúvidas que continua no n8n).
   `forward_chats` limita o repasse a alguns grupos.
+- Conversas **privadas** com o número (fora de grupo) podem ir para outro sistema: `private_forward_url` da
+  conexão (no cadastro, `repassar_conversas_privadas_para`). É assim que o Portal do Funcionário (`portal-rh`)
+  atende o WhatsApp no mesmo número dos bots. Vale antes do `forward_url`, que continua só para grupos sem bot.
+- Outros sites no mesmo servidor: um arquivo `.caddy` em `caddy-sites/` (veja `caddy-sites/LEIA-ME.caddy`) e
+  `docker compose restart caddy`.
 - O token da AvisaAPI fica no `.env`; o banco só guarda o nome da variável (`token_env`).
 - Para criar um módulo novo: um arquivo em `src/modules/<nome>/index.ts` que exporta um `BotModule`
   (`handle` para mensagens e `jobs` para agendamentos) e uma linha em `src/modules/index.ts`.

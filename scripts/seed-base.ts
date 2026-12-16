@@ -11,6 +11,7 @@ export const BaseSeed = z.object({
     variavel_do_token: z.string(),
     repassar_para: z.string().nullish(),
     repassar_so_estes_grupos: z.array(z.string()).default([]),
+    repassar_conversas_privadas_para: z.string().nullish(),
   }),
   bot: z.object({ nome: z.string(), modulo: z.string().default('geral'), grupo: z.string().endsWith('@g.us') }),
   admins: z.array(z.object({ nome: z.string(), telefone: z.string() })).default([]),
@@ -28,6 +29,8 @@ export async function upsertBase(tx: any, s: BaseSeed): Promise<{ botId: string;
     token_env: s.conexao.variavel_do_token,
     forward_url: s.conexao.repassar_para ?? null,
     forward_chats: s.conexao.repassar_so_estes_grupos,
+    // só muda quando o arquivo traz o campo: cadastrar outro grupo no mesmo número não apaga o repasse
+    ...(s.conexao.repassar_conversas_privadas_para === undefined ? {} : { private_forward_url: s.conexao.repassar_conversas_privadas_para }),
   };
   const existingConn = (await tx`select id from wa_connections where token_env = ${connRow.token_env}`)[0];
   const conn = existingConn
